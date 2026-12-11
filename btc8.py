@@ -2,7 +2,7 @@
 """BTC v8 - 8 katmanli kurumsal analiz motoru.
 MCP arac sonuclarini oturum transcript'inden (en son cagri) okur,
 Deribit opsiyon/IV30(OKX) verisini dogrudan ceker, katmanlari hesaplar."""
-import json, math, sys, subprocess, time, glob, os
+import re, json, math, sys, subprocess, time, glob, os
 from datetime import datetime, timezone, timedelta
 
 TR = sys.argv[1] if len(sys.argv) > 1 else sorted(
@@ -393,6 +393,47 @@ k4['agg_oi_ch'] = sum(w * c for w, c in ch) / sum(w for w, _ in ch) if ch else N
 ch1 = [(ois['Binance'], k4.get('bn_oi_1h')), (ois['OKX'], k4.get('oi_1h_sum'))]
 ch1 = [(w, float(c)) for w, c in ch1 if w and c is not None]
 k4['agg_oi_1h'] = sum(w * c for w, c in ch1) / sum(w for w, _ in ch1) if ch1 else None
+
+# --- Ek baglantilar: Gemini, CoinGecko, FMP faiz, Alpha Vantage haber, Nansen, CMC atif ---
+gm = latest('gemini_list_market_trades', symbol='BTCUSD')
+try:
+    bv = sum(float(x['amount']) for x in gm if x['type'] == 'buy'); sv = sum(float(x['amount']) for x in gm if x['type'] == 'sell')
+    k3['gm_buy'] = 100 * bv / (bv + sv); k3['gm_vol'] = bv + sv
+    k3['gm_span'] = (gm[0]['timestampms'] - gm[-1]['timestampms']) / 1000
+except Exception: pass
+cg = latest('get-coin-markets')
+try:
+    c = [x for x in cg['coins'] if x['id'] == 'bitcoin'][0]
+    k3['cg_px'] = c['currentPrice']; k3['cg_vol'] = c['totalVolume']; k3['cg_dev'] = 100 * (c['currentPrice'] / price - 1) if price else None
+except Exception: pass
+k2x = {}
+tr = latest('economics', endpoint='treasury-rates')
+try:
+    k2x['y10'] = tr[0]['year10']; k2x['y2'] = tr[0]['year2']; k2x['y10_ch'] = tr[0]['year10'] - tr[min(4, len(tr) - 1)]['year10']
+    k2x['egri'] = tr[0]['year10'] - tr[0]['year2']
+except Exception: pass
+nw = latest('NEWS_SENTIMENT')
+try:
+    sc_ = []
+    for a in nw['feed']:
+        for t in a.get('ticker_sentiment', []):
+            if t['ticker'] == 'CRYPTO:BTC': sc_.append(float(t['ticker_sentiment_score']))
+    k2x['haber'] = sum(sc_) / len(sc_) if sc_ else None; k2x['haber_n'] = len(sc_)
+except Exception: pass
+ns = latest('token_recent_flows_summary')
+try:
+    txt = ns['result'] if isinstance(ns, dict) else str(ns)
+    def _np(label):
+        m = re.search(label + r'\*\* — Net Position: \*\*(LONG|SHORT) \$([\d.]+)([MBK])', txt)
+        if not m: return None
+        v = float(m.group(2)) * {'K': 1e-3, 'M': 1, 'B': 1e3}[m.group(3)]
+        return v if m.group(1) == 'LONG' else -v
+    k4['ns_smart'] = _np('Smart traders'); k4['ns_whale'] = _np('Whales')
+except Exception: pass
+at = latest('btc_price_move_attribution')
+try: k2x['cmc_atif'] = (at.get('attribution_pack') or {}).get('conclusion') or at.get('conclusion')
+except Exception: pass
+R['K2x'] = k2x
 R['K4'] = k4
 
 # ---------------- K7 mikro yapi ----------------
@@ -442,12 +483,15 @@ def score(D):  # D = +1 long, -1 short
     except Exception: pass
     try: m += 0.5 if sgn(float(str(k3['mcap24']).strip('%'))) == D else 0
     except Exception: pass
-    sc['makro'] = m
+    if k2x.get('y10_ch') is not None and sgn(-k2x['y10_ch'], 0.05) == D: m += 0.5   # faiz dususu BTC lehine
+    if k2x.get('haber') is not None and sgn(k2x['haber'], 0.15) == D: m += 0.5
+    sc['makro'] = min(1, m)
     # Spot (2) - bagimsiz borsa sayisi
     sigs = {'CB_prim': sgn(k3.get('cb_bp'), 3), 'BN_CVD4s': sgn(k3.get('cvd_4h'), 100),
             'BN_taker1s': sgn((k3.get('bn_tb4') or 50) - 50, 3)}
     if (k3.get('okx_span') or 0) >= 60: sigs['OKX_alis'] = sgn((k3.get('okx_buy') or 50) - 50, 10)
     if (k3.get('cb_vol') or 0) >= 2: sigs['CB_alis'] = sgn((k3.get('cb_buy') or 50) - 50, 10)
+    if (k3.get('gm_vol') or 0) >= 1: sigs['GM_alis'] = sgn((k3.get('gm_buy') or 50) - 50, 10)
     agree = [k for k, v in sigs.items() if v == D]
     sc['spot'] = min(2, 0.5 * len(agree)); why['spot'] = agree
     exch = {k.split('_')[0] for k in agree}; why['spot_borsa'] = len(exch)
@@ -465,6 +509,7 @@ def score(D):  # D = +1 long, -1 short
         if D == 1 and k4['bn_ls'] < 1 and k4['bn_top_ch'] > 0: t += 0.5
     # Vadeli taker teyidi
     if sgn((k4.get('bn_ftaker4') or 50) - 50, 2) == D: t += 0.5
+    if sgn(k4.get('ns_smart'), 5) == D: t += 0.5       # Nansen akilli para net yonu
     sc['turev'] = min(2, t)
     # HTF (2)
     h = 0
@@ -512,6 +557,9 @@ P(f"K2 KATALIZOR: {k2['events'] or 'yuksek etkili USD olayi yok (24s)'} | opsiyo
 P(f"K3 AKIS: CB prim ham {f2(k3.get('cb_raw'))} duz {f2(k3.get('cb_adj'))} ({f2(k3.get('cb_bp'))} bp) | CB agresif alis {f2(k3.get('cb_buy'))}% ({f2(k3.get('cb_vol'))} BTC)")
 P(f"   OKX agresif alis {f2(k3.get('okx_buy'))}% ({f0(k3.get('okx_span'))} sn, {f2(k3.get('okx_vol'))} BTC) | Binance taker alis son1s {f2(k3.get('bn_tb4'))}%")
 P(f"   Binance CVD 1s {f0(k3.get('cvd_1h'))} 4s {f0(k3.get('cvd_4h'))} 24s {f0(k3.get('cvd_24h'))} BTC | ETF AUM {k3.get('etf_aum')} | F&G {k3.get('fng')} | BTC.D {k3.get('btcd')} | mcap24 {k3.get('mcap24')}")
+P(f"   Gemini agresif alis {f2(k3.get('gm_buy'))}% ({f2(k3.get('gm_vol'))} BTC, {f0(k3.get('gm_span'))} sn) | CoinGecko {f0(k3.get('cg_px'))} (sapma {f2(k3.get('cg_dev'))}%) hacim24 {f0((k3.get('cg_vol') or 0)/1e9)} G$")
+P(f"MAKRO+: ABD 10Y {k2x.get('y10')} (5g {f2(k2x.get('y10_ch'))}) 2Y {k2x.get('y2')} egri {f2(k2x.get('egri'))} | haber duyarliligi {f2(k2x.get('haber'))} (n={k2x.get('haber_n')}) | CMC atif: {k2x.get('cmc_atif') or 'N/A'}")
+P(f"   Nansen HL net: akilli trader {f0(k4.get('ns_smart'))} M$ | balina {f0(k4.get('ns_whale'))} M$")
 P(f"K4 POZISYON: OKX funding {k4.get('okx_fr', 0):.4f}% (son {k4.get('okx_fr_sett', 0):.4f}%) | HL funding {k4.get('hl_fr', 0):.4f}% | Binance prim {f2(k4.get('bn_prem'))}%")
 P(f"   BIRLESIK: funding ort {f2(k4.get('agg_fr') and k4['agg_fr']*100)} bp/8s ({k4.get('agg_fr_n')} borsa) | OI {f0(k4.get('agg_oi'))} BTC (1s {f2(k4.get('agg_oi_1h'))}% 4s {f2(k4.get('agg_oi_ch'))}%) | spot+vadeli CVD24 {f0((k3.get('cvd_24h') or 0)+(k4.get('bn_fcvd24') or 0))} BTC")
 P(f"   Binance vadeli OI {f0(k4.get('bn_oi'))} BTC (1s {f2(k4.get('bn_oi_1h'))}% 4s {f2(k4.get('bn_oi_4h'))}% 24s {f2(k4.get('bn_oi_24h'))}%) | L/S hesap {f2(k4.get('bn_ls'))} (24s {f2(k4.get('bn_ls_ch'))}) | top trader poz {f2(k4.get('bn_top'))} (24s {f2(k4.get('bn_top_ch'))})")
