@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """BTC v8 - 8 katmanli kurumsal analiz motoru.
 MCP arac sonuclarini oturum transcript'inden (en son cagri) okur,
-Deribit opsiyon/DVOL verisini dogrudan ceker, katmanlari hesaplar."""
+Deribit opsiyon/IV30(OKX) verisini dogrudan ceker, katmanlari hesaplar."""
 import json, math, sys, subprocess, time, glob, os
 from datetime import datetime, timezone, timedelta
 
@@ -114,10 +114,7 @@ R = {}  # rapor
 k1 = {}
 k1['atr15'], k1['atr1h'], k1['atr4h'], k1['atr1d'] = atr(M15), atr(H1), atr(H4), atr(D1)
 k1['rv1d_7'] = rv(D1, 7, 365); k1['rv1d_30'] = rv(D1, 30, 365); k1['rv1h_24'] = rv(H1, 24, 365 * 24)
-dv = curl(f'https://www.deribit.com/api/v2/public/get_volatility_index_data?currency=BTC&start_timestamp={now_ms-86400000*2}&end_timestamp={now_ms}&resolution=3600')
-try:
-    dd = dv['result']['data']; k1['dvol'] = dd[-1][4]; k1['dvol_24h'] = dd[-1][4] - dd[-25][4] if len(dd) > 25 else None
-except Exception: k1['dvol'] = k1['dvol_24h'] = None
+k1['dvol'] = k1['dvol_24h'] = None  # OKX IV30 asagida K5'te doldurulur
 # korelasyon: Twelve Data 1h QQQ / UUP
 def td_all():
     r = latest('get_time_series', symbol='QQQ,UUP', interval='1day')
@@ -161,25 +158,27 @@ cal = latest('e8_economic_calendar')
 k2 = {'events': [(e.get('time') or e.get('date'), e.get('title') or e.get('event')) for e in (cal or {}).get('events', [])]}
 R['K2'] = k2
 
-# ---------------- K5 opsiyon (Deribit) ----------------
+# ---------------- K5 opsiyon (OKX baglantisi) ----------------
 k5 = {}
-op = curl('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option')
-MON = dict(JAN=1, FEB=2, MAR=3, APR=4, MAY=5, JUN=6, JUL=7, AUG=8, SEP=9, OCT=10, NOV=11, DEC=12)
 def N(x): return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 def npdf(x): return math.exp(-x * x / 2) / math.sqrt(2 * math.pi)
 try:
+    gk = latest('option_get_greeks', uly='BTC-USD'); ok = latest('market_get_open_interest', instType='OPTION')
+    oimap = {x['instId']: float(x['oiCcy'] or 0) for x in ok['data']}
     rows = []
-    for o in op['result']:
-        nm = o['instrument_name'].split('-'); ds = nm[1]
-        exp = datetime(2000 + int(ds[-2:]), MON[ds[-5:-2]], int(ds[:-5]), 8, tzinfo=timezone.utc)
-        T = max((exp.timestamp() * 1000 - now_ms) / (365 * 86400000), 1e-6)
-        K = float(nm[2]); typ = nm[3]; iv = (o.get('mark_iv') or 0) / 100; S = o.get('underlying_price') or price
-        oi = o.get('open_interest') or 0
+    for o in gk['data']:
+        nm = o['instId'].split('-')
+        if nm[1] != 'USD': continue            # yalniz BTC-USD ailesi (OI ile eslesen)
+        ds = nm[2]; exp = datetime(2000 + int(ds[:2]), int(ds[2:4]), int(ds[4:6]), 8, tzinfo=timezone.utc)
+        T = (exp.timestamp() * 1000 - now_ms) / (365 * 86400000)
+        if T <= 0: continue
+        K = float(nm[3]); typ = nm[4]; iv = float(o.get('markVol') or 0); S = float(o.get('fwdPx') or 0) or price
+        oi = oimap.get(o['instId'], 0)
         if iv <= 0 or not S: continue
         d1 = (math.log(S / K) + 0.5 * iv * iv * T) / (iv * math.sqrt(T))
-        delta = N(d1) if typ == 'C' else N(d1) - 1
-        gamma = npdf(d1) / (S * iv * math.sqrt(T))
-        rows.append(dict(exp=exp, ds=ds, K=K, typ=typ, iv=iv * 100, oi=oi, S=S, T=T, delta=delta, gamma=gamma))
+        rows.append(dict(exp=exp, ds=ds, K=K, typ=typ, iv=iv * 100, oi=oi, S=S, T=T,
+                         delta=float(o.get('deltaBS') or (N(d1) if typ == 'C' else N(d1) - 1)),
+                         gamma=npdf(d1) / (S * iv * math.sqrt(T))))
     S = price or rows[0]['S']
     exps = sorted({r['exp'] for r in rows})
     oi_by = {e: sum(r['oi'] for r in rows if r['exp'] == e) for e in exps}
@@ -225,6 +224,8 @@ try:
               skew=skew25(big), cw=walls(big, 'C'), pw=walls(big, 'P'), gex_musd=gex / 1e6, flip=flip,
               pcr=poi / coi if coi else None,
               term=(atm_iv(later[0]) - atm_iv(near)) if later else None)
+    e30 = min(exps, key=lambda e: abs((e.timestamp() * 1000 - now_ms) / 86400000 - 30))
+    k1['dvol'] = atm_iv(e30); k5['tot_oi'] = sum(oi_by.values())
 except Exception as ex:
     k5['err'] = str(ex)[:120]
 R['K5'] = k5
@@ -368,6 +369,30 @@ if isinstance(dm, dict):
         l = dm['btc_liquidations']; k4['liq24'] = (l['total_usd_24h']['long'], l['total_usd_24h']['short'])
         k4['liq12'] = (l['total_usd_12h']['long'], l['total_usd_12h']['short'])
     except Exception: pass
+
+# --- Birlesik (borsalar arasi) gorunum ---
+def _bn_fr():
+    for uid in reversed(order):
+        n, inp = uses[uid]
+        if 'tool_execute' in n and inp.get('toolName') == 'futures_usds.markPrice':
+            r = _parse(results.get(uid))
+            if isinstance(r, dict) and 'lastFundingRate' in r: return float(r['lastFundingRate']) * 100
+    return None
+k4['bn_fr'] = _bn_fr()
+frs = {'Binance': k4.get('bn_fr'), 'OKX': k4.get('okx_fr'), 'HL': (k4['hl_fr'] * 8 if k4.get('hl_fr') is not None else None),
+       'Coinbase': k4.get('cb_fr8')}
+v = [x for x in frs.values() if x is not None]
+k4['agg_fr'] = sum(v) / len(v) if v else None; k4['agg_fr_n'] = len(v)
+ois = {'Binance': k4.get('bn_oi'), 'OKX': k4.get('okx_oi'), 'HL': k4.get('hl_oi')}
+try: ois['OKX'] = float(ois['OKX'])
+except Exception: ois['OKX'] = None
+k4['agg_oi'] = sum(x for x in ois.values() if x)
+ch = [(ois['Binance'], k4.get('bn_oi_4h')), (ois['OKX'], k4.get('oi_4H')), (ois['HL'], k4.get('hl_oi_6h'))]
+ch = [(w, float(c)) for w, c in ch if w and c is not None]
+k4['agg_oi_ch'] = sum(w * c for w, c in ch) / sum(w for w, _ in ch) if ch else None
+ch1 = [(ois['Binance'], k4.get('bn_oi_1h')), (ois['OKX'], k4.get('oi_1h_sum'))]
+ch1 = [(w, float(c)) for w, c in ch1 if w and c is not None]
+k4['agg_oi_1h'] = sum(w * c for w, c in ch1) / sum(w for w, _ in ch1) if ch1 else None
 R['K4'] = k4
 
 # ---------------- K7 mikro yapi ----------------
@@ -427,10 +452,10 @@ def score(D):  # D = +1 long, -1 short
     sc['spot'] = min(2, 0.5 * len(agree)); why['spot'] = agree
     exch = {k.split('_')[0] for k in agree}; why['spot_borsa'] = len(exch)
     # Turev (2): funding (kontrarian), OI-fiyat iliskisi, perp prim, opsiyon skew
-    t = 0; fr_ = k4.get('okx_fr') or 0
+    t = 0; fr_ = k4.get('agg_fr') if k4.get('agg_fr') is not None else (k4.get('okx_fr') or 0)
     if (D == -1 and fr_ > 0.01) or (D == 1 and fr_ < -0.005): t += 0.5
     pchg = (price - c1h[-5]) if len(c1h) > 5 and price else 0
-    oi1 = k4.get('oi_1h_sum') or 0
+    oi1 = k4.get('agg_oi_1h') if k4.get('agg_oi_1h') is not None else (k4.get('oi_1h_sum') or 0)
     if sgn(pchg) == D and oi1 > 0.3: t += 0.5          # yeni pozisyonla trend
     if sgn(k4.get('bn_prem'), 0.02) == D: t += 0.5
     if k5.get('skew') and sgn(k5['skew'][0], 3) == D: t += 0.5
@@ -481,20 +506,21 @@ def P(*a): print(*a)
 utc = datetime.now(timezone.utc); trt = utc + timedelta(hours=3)
 P(f"=== BTC v8 | {utc:%Y-%m-%d %H:%M} UTC / {trt:%H:%M} TR | fiyat {f0(price)} ===")
 P(f"K1 REJIM: {k1.get('rejim')} | ATR15 {f0(k1['atr15'])} 1H {f0(k1['atr1h'])} 4H {f0(k1['atr4h'])} 1D {f0(k1['atr1d'])}")
-P(f"   RV: 24h(1H) {f2(k1['rv1h_24'])}% 7g {f2(k1['rv1d_7'])}% 30g {f2(k1['rv1d_30'])}% | DVOL {f2(k1['dvol'])} (24s {f2(k1['dvol_24h'])})")
+P(f"   RV: 24h(1H) {f2(k1['rv1h_24'])}% 7g {f2(k1['rv1d_7'])}% 30g {f2(k1['rv1d_30'])}% | IV30(OKX) {f2(k1['dvol'])} (24s {f2(k1['dvol_24h'])})")
 P(f"   Korelasyon gunluk(30): QQQ {f2(k1['corr_qqq'])} (n={k1['n_qqq']}) UUP {f2(k1['corr_uup'])} (n={k1['n_uup']}) | EMA50 1H {f0(k1['ema50_1h'])} 4H {f0(k1['ema50_4h'])} 1D {f0(k1['ema50_1d'])}")
 P(f"K2 KATALIZOR: {k2['events'] or 'yuksek etkili USD olayi yok (24s)'} | opsiyon vadesi {k5.get('near')} {f0(k5.get('near_oi'))} BTC OI")
 P(f"K3 AKIS: CB prim ham {f2(k3.get('cb_raw'))} duz {f2(k3.get('cb_adj'))} ({f2(k3.get('cb_bp'))} bp) | CB agresif alis {f2(k3.get('cb_buy'))}% ({f2(k3.get('cb_vol'))} BTC)")
 P(f"   OKX agresif alis {f2(k3.get('okx_buy'))}% ({f0(k3.get('okx_span'))} sn, {f2(k3.get('okx_vol'))} BTC) | Binance taker alis son1s {f2(k3.get('bn_tb4'))}%")
 P(f"   Binance CVD 1s {f0(k3.get('cvd_1h'))} 4s {f0(k3.get('cvd_4h'))} 24s {f0(k3.get('cvd_24h'))} BTC | ETF AUM {k3.get('etf_aum')} | F&G {k3.get('fng')} | BTC.D {k3.get('btcd')} | mcap24 {k3.get('mcap24')}")
 P(f"K4 POZISYON: OKX funding {k4.get('okx_fr', 0):.4f}% (son {k4.get('okx_fr_sett', 0):.4f}%) | HL funding {k4.get('hl_fr', 0):.4f}% | Binance prim {f2(k4.get('bn_prem'))}%")
+P(f"   BIRLESIK: funding ort {f2(k4.get('agg_fr') and k4['agg_fr']*100)} bp/8s ({k4.get('agg_fr_n')} borsa) | OI {f0(k4.get('agg_oi'))} BTC (1s {f2(k4.get('agg_oi_1h'))}% 4s {f2(k4.get('agg_oi_ch'))}%) | spot+vadeli CVD24 {f0((k3.get('cvd_24h') or 0)+(k4.get('bn_fcvd24') or 0))} BTC")
 P(f"   Binance vadeli OI {f0(k4.get('bn_oi'))} BTC (1s {f2(k4.get('bn_oi_1h'))}% 4s {f2(k4.get('bn_oi_4h'))}% 24s {f2(k4.get('bn_oi_24h'))}%) | L/S hesap {f2(k4.get('bn_ls'))} (24s {f2(k4.get('bn_ls_ch'))}) | top trader poz {f2(k4.get('bn_top'))} (24s {f2(k4.get('bn_top_ch'))})")
 P(f"   Binance vadeli taker alis son4s {f2(k4.get('bn_ftaker4'))}% | vadeli CVD24 {f0(k4.get('bn_fcvd24'))} BTC | baz {f2(k4.get('bn_basis'))}$ | Coinbase perp funding8s {k4.get('cb_fr8', 0):.4f}%")
 P(f"   HL L/S hesap {f2(k4.get('hl_ls'))} hacim {f2(k4.get('hl_vr'))} | HL uPnL long {f0(k4.get('hl_upnl_l'))}M$ short {f0(k4.get('hl_upnl_s'))}M$ | Global OI {k4.get('g_oi')} ({k4.get('g_oi24')}) | BTC lik 24s L/S {k4.get('liq24')} 12s {k4.get('liq12')}")
 P(f"   OKX OI {f0(k4.get('okx_oi'))} BTC  15m {k4.get('oi_15m')}% 1s {f2(k4.get('oi_1h_sum'))}% 4H {k4.get('oi_4H')}% | HL OI {f0(k4.get('hl_oi'))} (6s {f2(k4.get('hl_oi_6h'))}%)")
 if 'err' in k5: P('K5 OPSIYON: N/A', k5['err'])
 else:
-    P(f"K5 OPSIYON (Deribit): yakin {k5['near']} ATM IV {f2(k5['near_atm'])} maxpain {f0(k5['near_mp'])} | buyuk {k5['big']} ({f0(k5['big_oi'])} BTC) ATM IV {f2(k5['big_atm'])} maxpain {f0(k5['big_mp'])}")
+    P(f"K5 OPSIYON (OKX, toplam OI {f0(k5.get('tot_oi'))} BTC): yakin {k5['near']} ATM IV {f2(k5['near_atm'])} maxpain {f0(k5['near_mp'])} | buyuk {k5['big']} ({f0(k5['big_oi'])} BTC) ATM IV {f2(k5['big_atm'])} maxpain {f0(k5['big_mp'])}")
     P(f"   25d skew (C-P) {f2(k5['skew'][0])} vol | P/C OI {f2(k5['pcr'])} | vade yapisi (30g-yakin) {f2(k5['term'])} | GEX(30g) {f2(k5['gex_musd'])} M$/%1 | gamma flip {f0(k5['flip'])}")
     P(f"   Call duvarlari {[(int(k), round(v)) for k, v in k5['cw']]} | Put duvarlari {[(int(k), round(v)) for k, v in k5['pw']]}")
 P(f"K6 YAPI: PDH {f0(k6.get('PDH'))} PDL {f0(k6.get('PDL'))} | DO {f0(k6.get('DO'))} WO {f0(k6.get('WO'))} | PWH {f0(k6.get('PWH'))} PWL {f0(k6.get('PWL'))}")
@@ -515,3 +541,23 @@ for D, nm in ((-1, 'SHORT'), (1, 'LONG')):
     P(f"K8 {nm}: {tot:.1f}/10 {sc_} katman={layers} spot_borsa={why['spot_borsa']} {why['spot']} -> {'ISLEM' if ok else 'BEKLE'}")
     p = plan(D)
     if p: P(f"   plan {nm}: bolge {p['zone']:,.0f} | E {p['E']:,.0f} S {p['S']:,.0f} d {p['d']:,.0f} | {p['q']} BTC (${p['risk']:.0f}) | TP1 {p['TP1']:,.0f} TP2 {p['TP2']:,.0f} TP3 {p['TP3']:,.0f} | 15m kapanis {p['inv']:,.0f} otesi = FIKIR BOZULDU")
+
+# ---------------- OLCUM: sinyal kaydi (kalibrasyon icin) ----------------
+try:
+    import csv, os
+    fn = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sinyaller.csv')
+    new = not os.path.exists(fn)
+    with open(fn, 'a', newline='') as f:
+        w = csv.writer(f)
+        if new: w.writerow(['utc', 'fiyat', 'rejim', 'short_skor', 'long_skor', 'karar', 'kurulumlar', 'yon', 'E', 'S', 'TP3', 'miktar', 'agg_fr', 'agg_oi_4s', 'bn_ls', 'cvd24'])
+        ss, sl = score(-1), score(1)
+        def tot(x): return round(x[0], 1)
+        best = max((tot(ss), -1), (tot(sl), 1))
+        p = plan(best[1]) or {}
+        karar = 'ISLEM' if (ss[4] or sl[4]) else 'BEKLE'
+        w.writerow([utc.strftime('%Y-%m-%d %H:%M'), round(price or 0), k1.get('rejim'), tot(ss), tot(sl), karar,
+                    ';'.join(f'{a}-{b}-{c}' for a, b, c, *_ in setups), 'SHORT' if best[1] == -1 else 'LONG',
+                    round(p.get('E', 0)), round(p.get('S', 0)), round(p.get('TP3', 0)), p.get('q'),
+                    k4.get('agg_fr'), k4.get('agg_oi_ch'), k4.get('bn_ls'), k3.get('cvd_24h')])
+except Exception as ex:
+    print('sinyal kaydi hatasi:', ex)
