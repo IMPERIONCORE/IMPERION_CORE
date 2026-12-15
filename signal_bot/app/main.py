@@ -1,0 +1,138 @@
+"""IMPERION sinyal servisi: TradingView webhook -> Telegram + cTrader."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+import html
+import time
+from contextlib import asynccontextmanager
+from urllib.parse import urlencode
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+from .config import load_settings
+from .executor import Executor
+from .signals import SignalError, parse_alert
+from .store import Store
+from .telegram import Telegram
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("main")
+
+AUTH_URI = "https://openapi.ctrader.com/apps/auth"
+TOKEN_URI = "https://openapi.ctrader.com/apps/token"
+
+settings = load_settings()
+store = Store(settings.data_dir)
+telegram = Telegram(settings.telegram_token, settings.telegram_chat_id)
+trader = None
+if settings.execute:
+    from .ctrader.trader import CTraderTrader
+
+    trader = CTraderTrader(settings, store, notify=telegram.send)
+executor = Executor(settings, store, telegram, trader)
+_login = {"until": 0.0}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    for p in settings.problems():
+        log.warning("Ayar uyarısı: %s", p)
+    tasks = [asyncio.create_task(executor.worker(), name="executor")]
+    if trader is not None:
+        tasks.append(asyncio.create_task(trader.run_forever(), name="ctrader"))
+    log.info("Servis başladı • işlem: %s • ortam: %s", "AÇIK" if executor.trading else "kapalı",
+             settings.ctrader_env)
+    yield
+    if trader is not None:
+        await trader.stop()
+    for t in tasks:
+        t.cancel()
+    await telegram.aclose()
+
+
+app = FastAPI(title="IMPERION Signal Bot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def _check(token: str) -> None:
+    if len(settings.webhook_token) < 16 or not secrets.compare_digest(token, settings.webhook_token):
+        raise HTTPException(status_code=404)
+
+
+@app.get("/")
+@app.get("/health")
+async def health() -> dict:
+    # Herkese açık: hesap bilgisi içermez (ayrıntı /status/{token} altında)
+    return {"status": "ok", "execute": executor.trading,
+            "ctrader_ready": bool(trader is not None and trader.ready.is_set()),
+            "telegram": telegram.enabled}
+
+
+@app.post("/webhook/{token}")
+async def webhook(token: str, request: Request) -> JSONResponse:
+    _check(token)
+    body = await request.body()
+    if len(body) > 16_384:
+        raise HTTPException(status_code=413)
+    try:
+        sig = parse_alert(body)
+    except SignalError as exc:
+        log.warning("Geçersiz alarm: %s", exc)
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    # TradingView birkaç saniye içinde yanıt bekler: işlem kuyrukta yapılır
+    await executor.queue.put(sig)
+    return JSONResponse({"ok": True, "queued": sig.key})
+
+
+@app.get("/status/{token}")
+async def status(token: str) -> dict:
+    _check(token)
+    out = {"execute": executor.trading, "ctrader": trader.status if trader is not None else "kapalı",
+           "positions": store.positions, "day": store.data.get("day"), "last_result": executor.last_result}
+    return out
+
+
+# ── cTrader yetkilendirme (telefondan da yapılabilir) ───────────────────────
+def _redirect_uri() -> str:
+    if not settings.public_url:
+        raise HTTPException(status_code=500, detail="PUBLIC_URL tanımlı değil")
+    return f"{settings.public_url}/ctrader/callback"
+
+
+@app.get("/ctrader/login/{token}")
+async def ctrader_login(token: str) -> RedirectResponse:
+    _check(token)
+    if not settings.client_id:
+        raise HTTPException(status_code=500, detail="CTRADER_CLIENT_ID tanımlı değil")
+    _login["until"] = time.time() + 600
+    q = urlencode({"client_id": settings.client_id, "redirect_uri": _redirect_uri(), "scope": "trading"})
+    return RedirectResponse(f"{AUTH_URI}?{q}")
+
+
+@app.get("/ctrader/callback", response_class=HTMLResponse)
+async def ctrader_callback(code: str = "", error: str = "") -> HTMLResponse:
+    # Yalnızca /ctrader/login ile başlatılan 10 dakikalık pencerede kabul edilir
+    if time.time() > _login["until"]:
+        raise HTTPException(status_code=404)
+    if error or not code:
+        return HTMLResponse(f"<h3>Yetki verilmedi: {html.escape(error or 'kod yok')}</h3>", status_code=400)
+    params = {"grant_type": "authorization_code", "code": code, "redirect_uri": _redirect_uri(),
+              "client_id": settings.client_id, "client_secret": settings.client_secret}
+    async with httpx.AsyncClient(timeout=20) as client:
+        r = await client.get(TOKEN_URI, params=params)
+    data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    access = data.get("accessToken") or data.get("access_token")
+    refresh = data.get("refreshToken") or data.get("refresh_token")
+    if not access or not refresh:
+        log.warning("Token alınamadı: HTTP %s %s", r.status_code, data.get("errorCode") or data.get("description"))
+        return HTMLResponse("<h3>Token alınamadı. Uygulama ayarlarındaki Redirect URI'yi kontrol edin.</h3>",
+                            status_code=400)
+    store.set_tokens(access, refresh)
+    _login["until"] = 0.0
+    if trader is not None and trader.client is not None:
+        await trader.client.close()  # yeni token ile yeniden bağlanır
+    await telegram.send("🔑 cTrader yetkisi alındı; hesap bağlanıyor.")
+    return HTMLResponse("<h3>✅ cTrader yetkisi kaydedildi. Bu sayfayı kapatabilirsiniz.</h3>")

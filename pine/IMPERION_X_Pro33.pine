@@ -1,0 +1,2081 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © Izzethan_
+
+//@version=6
+// IMPERION X  •  Isı mumları + seçici LONG/SHORT + hacim balonları + üst periyot mumu ve hacim profili.
+// Simgeler: 🪙 LONG, 🔱 SHORT, 🎫 giriş, 🎯 TP geldi. Ayrıntılar simgenin üzerine dokununca görünür.
+// Otomatik emir göndermez. Önerilen kullanım: 1 saatlik grafik, İşlem tarzı "Day trade".
+//
+// v2 düzeltmeleri:
+//  • Yön değişen mumda SL/TP artık önce kontrol edilir (gizlenen stop hatası giderildi).
+//  • Hacmi olmayan sembollerde delta şartı sinyalleri kilitlemez; panoda uyarı gösterilir.
+//  • Seans filtresi saat dilimli ve varlığa göre (DST uyumlu); eski sabit UTC filtresi seçenek olarak duruyor.
+//  • Balon eşiği önceki mumların ortalamasıyla hesaplanır (mumun kendi hacmi ortalamaya girmez).
+//  • Sıkışma filtresi ve ters olay iptali ayarlanabilir; yapısal stop + maks. stop; TP1 sonrası başabaş.
+//  • Isı % etiketi tepe/dip mumunun kendi değerini yazar; etiket gecikmesi ayarlanabilir.
+//  • Üst periyot mumu yalnızca içinde bulunulan dönemi çizer; profil hacmi mumun aralığına dağıtılır.
+//  • v2.1: Üst periyot mumu / profil canlı grafikte kayboluyordu (gerçek zamanlı geri sarma) — düzeltildi.
+//  • v2.2: Plan yazıları profilin soluna sağa yaslı yazılır (profil artık yazıları örtmez); canlı mumda görülen TP/SL panoda "görüldü" olarak yazılır.
+//  • v2.5: Üst periyot mumu klasik görünüme döndü (tek mum + soldan profil); yeni özellikler bu görünüme uyarlandı.
+//  • v2.7: Isı çubuğu inceltildi (kalınlık ayarı); çubukta üst periyot mumu konumu ve birleşik yön.
+//  • Pro v3.0 (teknik analiz raporuna göre): net R muhasebesi (komisyon + kayma), sonraki mum açılışında giriş,
+//    boşlukta stop kayması, MAE / MFE, kâr faktörü, düşüş, örneklem içi / dışı, LONG / SHORT, skor, kurulum ve
+//    rejim kırılımları, aynı girişlerde 4 çıkış modeli, elenen aday sayımı, veri kalitesi sınıfı (A / B / C / D),
+//    footprint deltası, gün / hafta CVD, delta onaylı balon sınıfları, dönem kapanışında sabitlenen önceki dönem
+//    profili (footprint + TradingView değer alanı kuralı), piyasa rejimi, normalize skor, hedef alanı kontrolü,
+//    seans sonu çıkışı, JSON alarm kaydı, aylık / haftalık grafikte üst periyot düzeltmesi.
+//    Yeni filtrelerin hepsi varsayılan KAPALI: sinyaller v2.7 ile aynıdır; her filtrenin katkısı ayrı ölçülebilir.
+//  • Pro v3.1 (IMPERION X 4.0 ile birleşim): pano görünümleri (Klasik / Piyasa / İşlem / Seviyeler), sıkı veri kalitesi
+//    kontrolü (alt periyot kapsamı ve hacim tutarlılığı), mum mum biriken footprint profili (oranlı dağıtım), işlem bacağı
+//    başına maliyet ve taşıma maliyeti, seçilebilir çıkış modeli (grafikteki plan da modele göre işler; ATR takip stopu),
+//    standart olmayan mumlarda sinyal koruması, isteğe bağlı CHoCH / MSS / FVG / güçlü gövde / son karşıt mum OB,
+//    footprint dengesizlik yığını, saat bazlı RVOL, dokunulmamış POC, gün / hafta / ay VWAP. Yeni seçenekler varsayılan kapalı.
+//  • Pro v3.2: Otomatik delta kaynağı artık mum içi veri → gerçek footprint → CLV sırasıyla düşer (alt periyot verisi gelmeyen
+//    grafiklerde footprint kullanılır); maliyetler varsayılan 0 (sinyal yapısı ölçülür; istenirse ayarlardan açılır);
+//    maliyet kapalıyken pano ve raporda tek R sonucu gösterilir; Piyasa görünümünde delta kaynağı ve kapsam ayrıntısı.
+//  • Pro v3.3: 11. grup "Sinyal laboratuvarı" (hepsi varsayılan kapalı / nötr; sinyaller v3.2 ile aynı kalır): kurulum ve rejim
+//    aç / kapa, LONG / SHORT için ayrı ek skor, ATR yüzdelik bandı, saat filtresi, footprint dengesizlik yığını teyidi,
+//    gün CVD'si yön teyidi, süpürmede emilim balonu teyidi, risk kalkanı (günlük kayıp sınırı, art arda kayıpta duraklama).
+//    Elenen adaylar raporda "laboratuvar" olarak ayrıca sayılır.
+//  • v2.6: Profil için gerçek footprint verisi (request.footprint, Premium / Ultimate); mum çizgi ve simgeleri ayarlanabilir.
+//  • v2.4: Üst periyot mumu: önceki dönem mumları, alış / satış (delta) profili, gelişen POC / VAH / VAL, dönem VWAP'ı,
+//    ortalama aralık (ADR / AWR) hedefleri, kapanışa kalan süre, önceki dönem yüksek / düşük süpürme durumu ve alarmları.
+//  • v2.3: Önceki dönem seviyeleri (POC / VAH / VAL / yüksek / düşük) ve dönem açılış çizgisi; profil varsayılan olarak yalnızca bu dönemi kapsar.
+//  • Panoda sonuç istatistiği (TP1 %, TP3 %, toplam R).
+
+indicator("IMPERION X Pro 3.3 | Isı Mumları", shorttitle="IMPERION X Pro", overlay=true, max_bars_back=5000, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
+
+const string GC = "1  Mumlar"
+const string GS = "2  LONG / SHORT sinyalleri"
+const string GH = "3  Isı seviyeleri ve ısı çubuğu"
+const string GB = "4  Hacim balonları"
+const string GP = "5  Üst periyot mumu ve hacim profili"
+const string GL = "6  Plan (giriş, SL, TP)"
+const string GT = "7  Trend çizgisi ve pano"
+const string GE = "8  Sinyal motoru"
+const string GR = "9  Performans, maliyet ve ölçüm (Pro)"
+const string GN = "10 Gelişmiş filtreler (Pro, varsayılan kapalı)"
+const string GX = "11 Sinyal laboratuvarı (varsayılan kapalı)"
+
+// ── 1 Mumlar ────────────────────────────────────────────────────────────────
+string candleMode = input.string("Isı haritası", "Mum boyama", options=["Isı haritası", "Trend ısısı", "Kompozit trend", "Kapalı"], group=GC, tooltip="Isı haritası: fiyatın son N mumdaki aralıkta nerede olduğu (soğuk → sıcak).\nTrend ısısı: IMPERION trend yönü ve gücü.\nKompozit trend: hareketli ortalama kümesinin sıralaması.")
+string heatTheme = input.string("Otomatik (zemine göre)", "Isı renk teması", options=["Otomatik (zemine göre)", "Neon kırmızı - yeşil (koyu zemin)", "Canlı yeşil - siyah", "Canlı yeşil - kırmızı", "Klasik ısı (turkuaz - sarı - kırmızı)", "Özel"], group=GC, tooltip="Otomatik: koyu zeminde neon kırmızı-yeşil, açık zeminde canlı yeşil-siyah.\nÖzel seçilirse aşağıdaki üç renk kullanılır.")
+float contrast = input.float(2.5, "Renk kontrastı", minval=1.0, maxval=4.0, step=0.25, group=GC, tooltip="1 = yumuşak geçiş. Yükseldikçe ara tonlar azalır, mumlar daha doygun ve parlak görünür.")
+int candleTransp = input.int(0, "Mum şeffaflığı", minval=0, maxval=90, group=GC)
+int heatLen = input.int(50, "Isı uzunluğu", minval=10, maxval=500, group=GC)
+bool showVolCandles = input.bool(true, "Hacimli mumları kalın göster", group=GC)
+float volThick = input.float(1.5, "Kalın mum için hacim (ortalamanın katı)", minval=1.0, maxval=5.0, step=0.1, group=GC)
+int volWidth = input.int(8, "Kalın mum genişliği (piksel)", minval=3, maxval=20, group=GC, tooltip="Hacim eşiğin 2 katını geçerse +2, 1,4 katını geçerse +1 piksel eklenir.")
+color heatColdIn = input.color(#FF1050, "Özel ısı: soğuk / orta / sıcak", inline="heat", group=GC)
+color heatMidIn = input.color(#8A93A6, "", inline="heat", group=GC)
+color heatHotIn = input.color(#00FF6A, "", inline="heat", group=GC)
+color trBullHot = input.color(#00FF6A, "Trend yükseliş: güçlü / zayıf", inline="tb", group=GC)
+color trBullCold = input.color(#1FD46A, "", inline="tb", group=GC)
+color trBearHot = input.color(#FF1050, "Trend düşüş: güçlü / zayıf", inline="tr", group=GC)
+color trBearCold = input.color(#E0406A, "", inline="tr", group=GC)
+color trNeutral = input.color(#8A93A6, "Nötr / kararsız", group=GC)
+color cpBull = input.color(#FFE600, "Kompozit: yükseliş / geçiş / düşüş", inline="cp", group=GC)
+color cpTrans = input.color(#9598A1, "", inline="cp", group=GC)
+color cpBear = input.color(#B026FF, "", inline="cp", group=GC)
+
+color chartBG = chart.bg_color
+float bgLight = 0.2126 * color.r(chartBG) + 0.7152 * color.g(chartBG) + 0.0722 * color.b(chartBG)
+bool darkBG = bgLight < 128
+string themeE = heatTheme == "Otomatik (zemine göre)" ? (darkBG ? "Neon kırmızı - yeşil (koyu zemin)" : "Canlı yeşil - siyah") : heatTheme
+color heatCold = themeE == "Neon kırmızı - yeşil (koyu zemin)" ? #FF1050 : themeE == "Canlı yeşil - siyah" ? #000000 : themeE == "Canlı yeşil - kırmızı" ? #FF1744 : themeE == "Klasik ısı (turkuaz - sarı - kırmızı)" ? #00E5FF : heatColdIn
+color heatMid = themeE == "Neon kırmızı - yeşil (koyu zemin)" ? #8A93A6 : themeE == "Canlı yeşil - siyah" ? #6B7280 : themeE == "Canlı yeşil - kırmızı" ? #6B7280 : themeE == "Klasik ısı (turkuaz - sarı - kırmızı)" ? #FFE600 : heatMidIn
+color heatHot = themeE == "Neon kırmızı - yeşil (koyu zemin)" ? #00FF6A : themeE == "Canlı yeşil - siyah" ? #00C853 : themeE == "Canlı yeşil - kırmızı" ? #00E676 : themeE == "Klasik ısı (turkuaz - sarı - kırmızı)" ? #FF1744 : heatHotIn
+
+// ── 2 Sinyaller ─────────────────────────────────────────────────────────────
+bool showSignals = input.bool(true, "LONG / SHORT simgeleri", group=GS)
+string longSym = input.string("🪙", "LONG simgesi", group=GS)
+string shortSym = input.string("🔱", "SHORT simgesi", group=GS)
+string labelSize = input.string("Büyük", "Simge boyutu", options=["Küçük", "Normal", "Büyük", "Dev"], group=GS)
+int sigKeep = input.int(150, "Grafikte tutulacak sinyal sayısı", minval=10, maxval=250, group=GS)
+color longCol = input.color(#00FF6A, "LONG rengi (pano)", inline="lc", group=GS)
+color shortCol = input.color(#FF1050, "SHORT rengi (pano)", inline="sc", group=GS)
+color counterCol = input.color(#2979FF, "Makroya karşı sinyal rengi (pano)", group=GS)
+string lsz = labelSize == "Küçük" ? size.small : labelSize == "Normal" ? size.normal : labelSize == "Dev" ? size.huge : size.large
+
+// ── 3 Isı seviyeleri ────────────────────────────────────────────────────────
+bool showHeatLvls = input.bool(true, "Tepe / dip ısı seviyeleri ve %", group=GH)
+float heatLblOff = input.float(1.0, "% etiketinin seviyeye uzaklığı (ATR)", minval=0.0, maxval=5.0, step=0.1, group=GH)
+int heatDelay = input.int(40, "% etiketi için bekleme (mum)", minval=5, maxval=200, group=GH, tooltip="Tepe/dip bu kadar mum boyunca aşılmazsa etiket, tepe/dip mumunun üzerine geriye dönük yazılır. Etiket o mumda değil, bu kadar mum SONRA bilinir.")
+bool showHeatBar = input.bool(false, "Alt ısı çubuğu ❄️ → 🔥", group=GH)
+float heatBarH = input.float(1.0, "Isı çubuğu kalınlığı (%)", minval=0.2, maxval=6.0, step=0.1, group=GH, tooltip="Çubuğun yüksekliği, grafik yüksekliğinin yüzdesi olarak. Küçük değer = daha ince çubuk.")
+bool heatHtf = input.bool(true, "Isı çubuğunda üst periyot mumu ve birleşik yön", group=GH, tooltip="Üstteki işaret: ısı mumlarının ısısı (fiyatın son 'Isı uzunluğu' mumluk aralıktaki yeri).\nAlttaki işaret: fiyatın üst periyot mumunun (haftalık vb.) yüksek-düşük aralığındaki yeri; rengi mumun yönü (açılışın üstü / altı).\nSağdaki yazı: ikisinin birleşik yönü. Isı %55 üstü yükseliş, %45 altı düşüş sayılır; üst periyot yönü mumun rengidir.")
+
+// ── 4 Balonlar ──────────────────────────────────────────────────────────────
+bool showBubbles = input.bool(true, "Hacim balonlarını göster", group=GB, tooltip="Alıcı balonu: art arda düşüşle kapanan mumlardan sonra gelen hacim patlaması (emilim / kapitülasyon alımı).\nSatıcı balonu: art arda yükselişle kapanan mumlardan sonra gelen hacim patlaması (dağıtım / kâr satışı).\nGerçek emir akışı değil, mum hacmine dayalı bir yorumdur.")
+string bubStyle = input.string("Halkalı (orijinal)", "Balon stili", options=["Halkalı (orijinal)", "Tek balon"], group=GB, tooltip="Halkalı: orijinal Whalemap gibi tüm boyutlar iç içe çizilir.\nTek balon: hacmin ulaştığı en büyük boyutta tek daire.")
+int bubLen = input.int(3, "Eşik (mum)", minval=2, maxval=50, group=GB, tooltip="Bu kadar mum boyunca tek yönlü kapanıştan sonra gelen hacim patlaması balonla işaretlenir. Düşük değer = daha çok balon.")
+color bubBuy = input.color(#00E676, "Alıcı balonu", inline="bb", group=GB)
+color bubSell = input.color(#FF2D55, "Satıcı balonu", inline="bs", group=GB)
+int bubTransp = input.int(55, "Balon şeffaflığı", minval=0, maxval=95, group=GB)
+bool bubLines = input.bool(false, "Son balon seviyesini çiz", group=GB)
+bool bubHuge = input.bool(true, "Dev balon", group=GB)
+bool bubLarge = input.bool(true, "Büyük balon", group=GB)
+bool bubNormal = input.bool(true, "Orta balon", group=GB)
+bool bubSmall = input.bool(true, "Küçük balon", group=GB)
+bool bubTiny = input.bool(true, "Minik balon", group=GB)
+string bubMode = input.string("Klasik (renk kuralı)", "Balon sınıflandırması", options=["Klasik (renk kuralı)", "Delta onaylı (4 sınıf)"], group=GB, tooltip="Klasik: v2.7 kuralı (art arda düşüşten sonra hacim = alıcı balonu, art arda yükselişten sonra = satıcı balonu).\nDelta onaylı:\n• Yeşil = satış emilimi: düşüş dizisinden sonra yüksek hacim, NEGATİF delta ama kapanış mumun üst yarısında (satıcı bastı, fiyat gitmedi).\n• Kırmızı = alış emilimi: yükseliş dizisinden sonra yüksek hacim, POZİTİF delta ama kapanış alt yarıda.\n• Mavi = yukarı devam: pozitif delta, en az 1,5 kat hacim, kapanış üst çeyrekte.\n• Turuncu = aşağı devam: negatif delta, en az 1,5 kat hacim, kapanış alt çeyrekte.\nDelta sırasıyla footprint, mum içi veri ya da kapanış konumundan (CLV) alınır.")
+color bubUpC = input.color(#2979FF, "Yukarı devam / aşağı devam balonu", inline="bd", group=GB)
+color bubDnC = input.color(#FF9100, "", inline="bd", group=GB)
+float bubDeltaMin = input.float(20.0, "Delta onayı eşiği (%)", minval=5.0, maxval=80.0, step=1.0, group=GB, tooltip="Mumun delta / hacim oranı en az bu kadar olmalı (yalnızca 'Delta onaylı' modunda).")
+
+// ── 5 Üst periyot mumu ──────────────────────────────────────────────────────
+bool showHtf = input.bool(true, "Üst periyot mumu ve hacim profili", group=GP)
+string htfSel = input.string("Otomatik", "Periyot", options=["Otomatik", "D", "W", "M"], group=GP, tooltip="Otomatik: 1 saatin altında Günlük, 1 günün altında Haftalık, üstünde Aylık")
+int htfOffset = input.int(40, "Grafikten uzaklık (mum)", minval=0, maxval=150, group=GP, tooltip="Profil, son mumun bu kadar sağından başlar. Profil açıkken plan yazıları (SL / TP) profilin hemen soluna, sağa yaslı yazılır; böylece hangi yakınlıkta bakılırsa bakılsın profilin altında kalmaz.")
+string profScope = input.string("Sadece bu dönem (gelişen)", "Profil kapsamı", options=["Sadece bu dönem (gelişen)", "Az mumda önceki dönemle birleştir"], group=GP, tooltip="Sadece bu dönem: profil, içinde bulunulan dönemin gelişen profilidir; önceki dönem ayrı seviyelerle (POC / VAH / VAL) gösterilir.\nBirleştir: dönemde aşağıdaki sayıdan az mum varsa profil önceki dönemi de kapsar (eski davranış).")
+int htfMin = input.int(50, "En az mum (birleştirme için)", minval=5, maxval=500, group=GP, tooltip="Yalnızca 'Az mumda önceki dönemle birleştir' seçiliyken kullanılır.")
+bool showPrevLv = input.bool(true, "Önceki dönem seviyeleri (POC / VAH / VAL / Yüksek / Düşük)", group=GP, tooltip="Tamamlanmış önceki dönemin (dün / geçen hafta / geçen ay) hacim profilinden: POC = en çok hacim, VAH / VAL = değer alanının üst / alt sınırı. Bu dönem boyunca sabit kalır.")
+bool showPrevVwap = input.bool(false, "Önceki dönem VWAP'ı (kapanışta sabitlenir)", group=GP)
+int vaPct = input.int(70, "Değer alanı (%)", minval=50, maxval=90, group=GP)
+bool showOpenLn = input.bool(true, "Dönem açılış çizgisi (haftalık açılış vb.)", group=GP)
+color prevCol = input.color(#FFB300, "Önceki dönem seviye rengi", group=GP)
+color htfBull = input.color(#00FF6A, "Yükseliş / düşüş rengi", inline="hc", group=GP)
+color htfBear = input.color(#FF1050, "", inline="hc", group=GP)
+int profTransp = input.int(80, "Profil zayıf bölge şeffaflığı", minval=0, maxval=100, group=GP)
+int htfCount = input.int(1, "Gösterilecek mum sayısı (canlı dahil)", minval=1, maxval=5, group=GP, tooltip="1: yalnızca canlı (oluşan) mum (klasik görünüm). Daha büyük değerde kapanmış önceki dönem mumları profilin soluna küçük olarak çizilir; altlarındaki % değeri o mumun açılıştan kapanışa değişimidir. Not: çok büyük bir önceki mum fiyat ölçeğini genişletir.")
+int profWidth = input.int(50, "Profil genişliği (mum)", minval=10, maxval=80, group=GP)
+string profMode = input.string("Toplam", "Profil türü", options=["Toplam", "Alış / satış", "Delta"], group=GP, tooltip="Toplam: klasik görünüm; hacim mum renginde, yoğun bölge daha parlak.\nAlış / satış: her fiyat kutusunda alış (yükseliş rengi) ve satış (düşüş rengi, mumun yanında) hacmi.\nDelta: alış eksi satış; hangi fiyatta hangi tarafın baskın olduğu.\nAlış / satış ayrımı, footprint açıksa gerçek footprint verisinden; yoksa mum içi (alt periyot) veriden, o da yoksa mumun kapanış konumundan (CLV) tahmin edilir.")
+bool showDevLv = input.bool(false, "Bu dönemin gelişen POC / VAH / VAL çizgileri", group=GP, tooltip="Kapalıyken de bu dönemin POC'u profilde en parlak kutu olarak görünür.")
+bool showVwapH = input.bool(true, "Dönem VWAP'ı (dönem başından çapalı)", group=GP)
+bool showAvgRng = input.bool(true, "Ortalama aralık (ADR / AWR / AMR) panoda", group=GP, tooltip="Son N tamamlanmış dönemin ortalama yüksek-düşük aralığı. Panoda bu dönemde kullanılan aralık yüzdesi yazar (%100 üstü = dönem ortalamasından geniş).")
+bool drawAvgRng = input.bool(false, "Ortalama aralık hedeflerini grafiğe çiz", group=GP, tooltip="Üst hedef = dönem düşüğü + ortalama aralık, alt hedef = dönem yükseği − ortalama aralık; hedefe ulaşılan taraf çizilmez. Hedefler fiyattan uzaksa fiyat ölçeğini genişletir.")
+int avgLen = input.int(10, "Ortalama aralık uzunluğu (dönem)", minval=3, maxval=50, group=GP)
+color devCol = input.color(#40C4FF, "Gelişen POC / VA ve VWAP rengi", inline="dc", group=GP)
+color vwapCol = input.color(#E040FB, "", inline="dc", group=GP)
+bool htfLevels = input.bool(false, "Canlı mumun Yüksek / Düşük / Açılış / Kapanış yazıları", group=GP)
+bool fpUse = input.bool(true, "Gerçek footprint verisi (Premium / Ultimate)", group=GP, tooltip="Açık: profil ve alış / satış ayrımı, TradingView'in gerçek footprint verisinden (request.footprint) alınır: her fiyat satırında gerçekleşen alış ve satış hacmi. Bu veri Premium / Ultimate plan ister.\nFootprint verisi olmayan mumlarda (eski geçmiş, desteklenmeyen sembol) eski yönteme dönülür: mum içi veri, yoksa kapanış konumu (CLV).\nKapalı: eski yöntem.")
+int fpDepth = input.int(5000, "Footprint geçmişi (mum)", minval=100, maxval=20000, group=GP, tooltip="Profilde footprint satırları son bu kadar mumda kullanılır; daha eskisinde mum aralığına dağıtım. Büyük değer daha yavaş hesap demektir.")
+int fpTicks = input.int(200, "Footprint satır yüksekliği (tick)", minval=1, maxval=1000000, group=GP, tooltip="Footprint verisinin her satırı kaç tick (en küçük fiyat adımı) yüksekliğinde olsun. Küçük değer = daha ince ayrıntı ama daha yavaş hesap. Satırlar profil kutularına dağıtılır; profilin kendi kutu yüksekliği değişmez.\nÖrnek: BINANCE:BTCUSDT (tick 0.01) için 200 tick = 2 USDT. Forex'te (tick 0.00001) 10 tick = 1 pip; 10-50 arası uygundur.")
+const string GM = "5b Üst periyot mumu: çizgi ve simgeler"
+int candW = input.int(10, "Canlı mum gövde / fitil kalınlığı", minval=1, maxval=40, inline="cw", group=GM)
+int wickW = input.int(1, "", minval=1, maxval=10, inline="cw", group=GM)
+int pastW = input.int(6, "Kapanmış mum gövde kalınlığı", minval=1, maxval=30, group=GM, tooltip="Yalnızca 'Gösterilecek mum sayısı' 1'den büyükse kullanılır.")
+string openSt = input.string("Kesikli", "Açılış çizgisi stili / kalınlığı", options=["Düz", "Kesikli", "Noktalı"], inline="os", group=GM)
+int openW = input.int(1, "", minval=1, maxval=5, inline="os", group=GM)
+bool openCustom = input.bool(false, "Açılış çizgisi özel renk", inline="oc", group=GM, tooltip="Kapalıyken açılış çizgisi grafik yazı renginde (koyu zeminde açık, açık zeminde koyu) çizilir.")
+color openColIn = input.color(#FFFFFF, "", inline="oc", group=GM)
+string hlSt = input.string("Kesikli", "Yüksek-düşük / kapanış çizgi stili", options=["Düz", "Kesikli", "Noktalı"], inline="hl", group=GM, tooltip="'Canlı mumun Yüksek / Düşük / Açılış / Kapanış yazıları' açıkken çizilen çizgiler.")
+string clSt = input.string("Noktalı", "", options=["Düz", "Kesikli", "Noktalı"], inline="hl", group=GM)
+bool showInfo = input.bool(true, "Mumun üstündeki % ve kalan süre yazısı", group=GM)
+string timeSym = input.string("⏳", "Kalan süre simgesi", group=GM, tooltip="Mumun üstünde ve panoda kalan sürenin önüne yazılır. Boş bırakılırsa simge yazılmaz.")
+string infoSz = input.string("Küçük", "Yazı boyutu", options=["Minik", "Küçük", "Normal", "Büyük"], group=GM)
+
+// ── 6 Plan ──────────────────────────────────────────────────────────────────
+bool showPlan = input.bool(true, "Plan seviyelerini göster", group=GL)
+string entrySym = input.string("🎫", "Giriş simgesi", group=GL)
+bool showTpHits = input.bool(true, "TP gelince simge koy", group=GL)
+string tpSym = input.string("🎯", "TP simgesi", group=GL)
+color entryCol = input.color(#B0B8C8, "Giriş rengi", group=GL)
+color slCol = input.color(#FF1050, "SL rengi", group=GL)
+color tpCol = input.color(#00FF6A, "TP rengi", group=GL)
+int planFill = input.int(93, "Bölge dolgu şeffaflığı", minval=50, maxval=100, group=GL)
+
+// ── 7 Trend çizgisi ve pano ────────────────────────────────────────────────
+bool showTrail = input.bool(false, "Trend çizgisi", group=GT)
+color trailBull = input.color(#00FF6A, "Trend çizgisi yükseliş / düşüş", inline="tl", group=GT)
+color trailBear = input.color(#FF1050, "", inline="tl", group=GT)
+string dock = input.string("Üst sağ", "Pano konumu", options=["Kapalı", "Üst sağ", "Alt sağ", "Üst sol", "Alt sol", "Üst orta"], group=GT)
+int panelTransp = input.int(20, "Pano zemin şeffaflığı", minval=0, maxval=100, group=GT)
+color panelText = input.color(#9598A1, "Pano başlık yazı rengi", group=GT)
+bool showStats = input.bool(true, "Panoda sonuç istatistiği", group=GT, tooltip="Plan kurallarına göre (tam pozisyon, TP3 ya da stop) hesaplanır. Komisyon ve spread dahil değildir.")
+
+// ── 8 Sinyal motoru ─────────────────────────────────────────────────────────
+string styleMode = input.string("Day trade", "İşlem tarzı", options=["Day trade", "Swing"], group=GE, tooltip="Day trade (1 saatlik grafik için test edildi): üç üst periyottan ikisi yeterli, makroya ters sinyal engellenmez, kısa trend hassasiyeti, bir trend içinde birden fazla sinyal, seans filtresi açık.\nDay trade seçiliyken aşağıdaki hassasiyet, makro, üst periyot ve sinyal arası ayarları kullanılmaz.\nSwing: aşağıdaki ayarlar geçerli, trend başına tek sinyal, seans filtresi yok.")
+string sessMode = input.string("Otomatik (varlığa göre)", "Seans filtresi (Day trade)", options=["Otomatik (varlığa göre)", "Sabit 10:00-20:00 TR (eski)", "Kapalı"], group=GE, tooltip="Otomatik (yaz/kış saatine uyumlu):\n• Nasdaq: New York 09:00-16:00\n• Kripto: 07:00-17:00 UTC (eski pencere; testte daha iyi sonuç verdi)\n• Diğerleri (FX, altın): Londra 07:00-12:00 veya New York 08:00-17:00 (JPY paritelerinde Tokyo 09:00-12:00 de)\nSabit: eski davranış, 07:00-17:00 UTC.")
+string sensMode = input.string("Makro", "Trend hassasiyeti (Swing)", options=["Kısa", "Normal", "Makro"], group=GE)
+string macroUse = input.string("Engelle", "Makro trend filtresi (Swing)", options=["Kapalı", "İşaretle", "Engelle"], group=GE)
+string mtfMode = input.string("Oy birliği", "Üst periyot filtresi (Swing)", options=["Bilgi", "Çoğunluk", "Oy birliği"], group=GE, tooltip="Oy birliği: üç üst periyot aynı yönde değilse sinyal yok.")
+int confirmBars = input.int(3, "Yeni yön için ardışık kapanış", minval=1, maxval=8, group=GE)
+int minScore = input.int(55, "En düşük sinyal skoru", minval=0, maxval=95, group=GE)
+int minGap = input.int(60, "İki sinyal arası en az mum (Swing)", minval=0, maxval=500, group=GE)
+int strongMin = input.int(70, "Güçlü sinyal skoru (+)", minval=40, maxval=95, group=GE)
+bool needDelta = input.bool(true, "Delta yönü doğrulasın", group=GE, tooltip="Hacim verisi olmayan sembollerde bu şart otomatik atlanır.")
+string deltaSrc = input.string("Otomatik (mum içi veri varsa)", "Delta kaynağı", options=["Otomatik (mum içi veri varsa)", "Footprint öncelikli (Premium)", "Sadece tahmin (CLV)"], group=GE, tooltip="Otomatik: son 20 mumun alt periyot (mum içi) verisi tamsa o kullanılır (v2.7 ile aynı); yoksa ve footprint açıksa gerçek footprint; o da yoksa CLV tahmini.\nSadece tahmin: tüm geçmişte aynı yöntem; geçmiş sinyaller birbiriyle tutarlı olur.\nFootprint öncelikli: son 20 mumun hepsinde footprint verisi varsa gerçek alış - satış farkı kullanılır (Premium / Ultimate, 'Gerçek footprint verisi' açık olmalı); yoksa mum içi veriye, o da yoksa CLV'ye düşer. Sinyaller v2.7'den farklılaşabilir.")
+bool oppCancel = input.bool(false, "Ters yönlü olay kurulumu iptal etsin", group=GE, tooltip="Açık: trend yönünde hazırlanan kurulum, araya giren ters yönlü bir olayla (ör. tepe süpürmesi) iptal edilir (eski davranış).\nKapalı: kurulum yalnızca süresi dolunca, yön değişince ya da sinyal verilince sıfırlanır.")
+float compK = input.float(2.5, "Sıkışma: en fazla aralık (ATR)", minval=1.0, maxval=6.0, step=0.1, group=GE, tooltip="Son 14 mumun aralığı bu kadar ATR'den darsa ve verim aşağıdaki değerden düşükse sıkışma sayılır. Eski değer: 4.2")
+float compEff = input.float(0.25, "Sıkışma: en fazla verim", minval=0.05, maxval=0.8, step=0.01, group=GE, tooltip="Eski değer: 0.36")
+string stopMode = input.string("Sabit ATR", "Stop tipi", options=["Yapısal + ATR", "Sabit ATR"], group=GE, tooltip="Yapısal + ATR: stop, kurulumu doğuran olayın ucunun (süpürme fitili, OB teması vb.) tampon kadar ötesine konur; en az 'Stop mesafesi / ATR' kadar uzaklıkta olur.\nSabit ATR: eski davranış (varsayılan).\nNot: BTC 1s testinde yapısal stop toplam R'yi belirgin düşürdü; deneyerek açın.")
+float stopK = input.float(1.6, "Stop mesafesi / ATR (en az)", minval=0.25, maxval=10.0, step=0.05, group=GE)
+float stopBuf = input.float(0.25, "Yapısal stop tamponu (ATR)", minval=0.0, maxval=2.0, step=0.05, group=GE)
+float maxStopK = input.float(3.0, "En fazla stop mesafesi (ATR)", minval=0.5, maxval=10.0, step=0.1, group=GE, tooltip="Yapısal stop bundan uzaksa sinyal verilmez.")
+bool moveBE = input.bool(false, "TP1 sonrası stopu girişe çek", group=GE, tooltip="Açık: TP1 görülünce stop girişe taşınır (kayıp riski sıfırlanır ama TP3'e ulaşan işlemler azalır). BTC 1s testinde toplam R'yi düşürdü; varsayılan kapalı.")
+int planBars = input.int(100, "Plan ömrü (mum)", minval=5, maxval=600, group=GE)
+
+// ── 9 Performans ve ölçüm (Pro) ─────────────────────────────────────────────
+string entryMode = input.string("Sonraki mum açılışı", "Giriş fiyatı (muhasebe)", options=["Sonraki mum açılışı", "Sinyal mumu kapanışı (v2.7)"], group=GR, tooltip="Sonraki mum açılışı: sinyal mum kapanışında onaylanır, giriş bir sonraki mumun açılışıdır; stop ve hedefler aynı R mesafesiyle bu fiyata taşınır (gerçekçi).\nSinyal mumu kapanışı: v2.7 muhasebesi (karşılaştırma için).")
+float feePct = input.float(0.0, "Komisyon % (tek yön)", minval=0.0, maxval=1.0, step=0.005, group=GR, tooltip="Her işlem bacağında (giriş, her kısmi çıkış, kapanış) ayrı düşülür. Varsayılan 0 (maliyet kapalı; sinyal yapısı ölçülür). Örnek: Binance vadeli taker 0,04%.")
+float spreadBp = input.float(0.0, "Spread + kayma (baz puan, gidiş-dönüş)", minval=0.0, maxval=100.0, step=0.5, group=GR, tooltip="1 baz puan = %0,01. Yarısı girişte, yarısı çıkışta düşülür. Varsayılan 0: sonuçlar saf sinyal yapısını ölçer. Gerçekçi örnek: 2 bp + 2 × %0,04 komisyon = gidiş-dönüş %0,10.")
+int slipTicks = input.int(0, "Ek kayma (tick, her bacak)", minval=0, maxval=1000, group=GR)
+float carryPct = input.float(0.0, "Taşıma maliyeti % / gün (funding vb.)", minval=-1.0, maxval=1.0, step=0.001, group=GR, tooltip="Pozisyon açık kaldığı süre boyunca, açık pay oranında düşülür. Negatif değer gelir sayılır.")
+string exitModel = input.string("A • Tam (v2.7)", "Grafikteki planın çıkış modeli", options=["A • Tam (v2.7)", "B • Başabaş", "C • Dengeli 33/33/34", "D • Takip 25/25/50"], group=GR, tooltip="Grafikteki plan, pano, alarmlar ve net sonuç bu modele göre işler. Performans raporunda dört model aynı girişlerde yan yana hesaplanır.\nA: tam pozisyon, TP3 ya da stop ('TP1 sonrası stopu girişe çek' açıksa başabaş).\nB: tam pozisyon, TP1 sonrası stop girişe.\nC: TP1 %33, TP2 %33, TP3 %34; TP1 sonrası stop girişe.\nD: TP1 %25, TP2 %25, kalan %50 ATR takip stopuyla; stop en az giriş, TP2 sonrası en az TP1.\nNot: A dışı modelde plan daha erken kapanır ve yeni sinyal daha erken gelebilir; dört modelin karşılaştırması en doğru A seçiliyken yapılır.")
+float trailK = input.float(2.0, "Takip stopu mesafesi (ATR, D modeli)", minval=0.1, maxval=10.0, step=0.1, group=GR)
+int oosFrom = input.time(timestamp("01 Oct 2026 00:00 +0000"), "Örneklem dışı başlangıcı", group=GR, tooltip="Bu tarihten ÖNCE açılan işlemler 'örneklem içi', sonra açılanlar 'örneklem dışı' sayılır. Ayarları yalnızca örneklem içine bakarak seçin; örneklem dışı sonucu, ayarların geleceğe ne kadar taşındığını gösterir (aşırı uyum kontrolü).")
+bool showPerf = input.bool(false, "Performans raporu tablosu", group=GR, tooltip="Net sonuç, kâr faktörü, düşüş, MAE / MFE, LONG / SHORT, örneklem içi / dışı, 4 çıkış modeli, skor grupları, kurulum türleri, rejimler ve elenen adaylar.")
+string perfDock = input.string("Alt sol", "Rapor konumu", options=["Alt sol", "Alt sağ", "Orta sol", "Orta sağ", "Üst sol"], group=GR)
+string viewMode = input.string("Klasik", "Pano görünümü", options=["Klasik", "Piyasa", "İşlem", "Seviyeler"], group=GR, tooltip="Klasik: v2.7 panosu (12 satır; Toplam R satırında brüt ve net birlikte).\nPiyasa: rejim, üst periyot oyları, delta ve veri kalitesi, CVD ve uyumsuzluk, RVOL, VWAP'lar, profil, hazırlık.\nİşlem: açık / son planın ayrıntısı, kalan pay, MAE / MFE, hedef alanı, model, hazırlık.\nSeviyeler: gelişen ve önceki POC / VA, dokunulmamış POC, ikincil HVN / LVN, VWAP'lar, FVG, profil kaynağı.")
+string alertFmt = input.string("Metin", "Alarm mesaj biçimi", options=["Metin", "JSON"], group=GR, tooltip="JSON: her işlem benzersiz kimlik taşır (sembol-periyot-sıra); giriş ve çıkış mesajları aynı kimlikle eşleşir. Alanlar: sürüm, olay, sembol, periyot, zaman, yön, kurulum, rejim, skor, veri sınıfı, giriş, SL, TP1-3, çıkış nedeni, brüt ve net R.\nAlarmı 'Herhangi bir alert() çağrısı' ile kurun. Sürüm ya da ayar değişince alarmı yeniden oluşturun.")
+
+// ── 10 Gelişmiş filtreler (Pro, varsayılan kapalı) ──────────────────────────
+string scoreModel = input.string("Klasik (v2.7)", "Skor modeli", options=["Klasik (v2.7)", "Normalize (9 bileşen)"], group=GN, tooltip="Normalize: rejim 15, adaptif trend 15, üst periyot uyumu 15, yapı ve likidite 15, delta 15, VWAP ve profil 10, momentum 5, hacim anomalisi 5, hedef uygunluğu 5. Verisi olmayan bileşen hesaptan çıkarılır, toplam 100'e ölçeklenir. 'En düşük sinyal skoru' bu modele uygulanır.")
+string regFilter = input.string("Kapalı", "Rejim filtresi", options=["Kapalı", "Yatayda engelle", "Yatay ve aşırı uzamada engelle"], group=GN, tooltip="Yatay: verimlilik düşük. Aşırı uzama: fiyat trend ortasından aşağıdaki ATR değerinden uzak (sinyal yönünde).")
+float extMax = input.float(3.0, "Aşırı uzama sınırı (ATR)", minval=1.0, maxval=6.0, step=0.1, group=GN)
+bool tgtFilter = input.bool(false, "Hedef alanı kontrolü", group=GN, tooltip="Girişten 1R içinde karşı seviye (önceki dönem yüksek / düşük, POC / VAH / VAL, dönem açılışı) varsa sinyal verilmez.")
+bool strictData = input.bool(false, "Sıkı veri kalitesi (delta için)", group=GN, tooltip="Açık: delta için mum içi veri yalnızca son 20 mumun hepsinde alt periyot mumlarının en az %90'ı gelmiş ve hacmi mumun hacmiyle ±%10 tutuyorsa; footprint ise hacmi ±%10 tutuyorsa kullanılır. Kapalı: v2.7 kuralı (veri gelmişse kullanılır).")
+bool noWeakData = input.bool(false, "C / D veri sınıfında giriş yapma", group=GN, tooltip="Delta yalnızca tahmine (CLV) ya da eksik alt periyot verisine dayanıyorsa sinyal verilmez.")
+bool useDisp = input.bool(false, "Kırılımda güçlü gövde şartı", group=GN, tooltip="Kırılım (BOS / CHoCH) kurulum sayılması için mum gövdesi en az 0,8 ATR ve mum aralığının %65'i olmalı.")
+bool useFvg = input.bool(false, "FVG ilk dönüşünü kurulum say", group=GN, tooltip="Üç mumluk fiyat boşluğuna (FVG) ilk dönüş ve boşluğun ötesinde kapanış, trend yönünde kurulum sayılır (100 mum geçerli).")
+bool lastOpp = input.bool(false, "OB: kırılımdan önceki son karşıt mum", group=GN, tooltip="Kapalı (v2.7): order block, kırılımdan önceki en düşük (yükselişte) / en yüksek (düşüşte) mum. Açık: kırılımdan önceki son karşıt renkli mum.")
+bool seasonal = input.bool(false, "Saat bazlı RVOL (1 saatlik grafik)", group=GN, tooltip="Göreli hacim, son 20 mumun ortalaması yerine haftanın aynı gün ve saatinin geçmiş ortalamasıyla hesaplanır (en az 4 gözlem). Skoru ve kalın mumları etkiler.")
+bool sessExit = input.bool(false, "Seans bitince planı kapat (Day trade)", group=GN, tooltip="Kapalı: plan seans dışına taşınabilir (v2.7). Açık: seans dışına çıkılan ilk mumun kapanışında kapatılır.")
+// ── 11 Sinyal laboratuvarı ──────────────────────────────────────────────────
+// Varsayılan değerlerle hiçbir sinyali değiştirmez. Her ayarın etkisi performans raporunda ölçülür; örneklem DIŞINDA da
+// sonucu iyileştirmeyen ayar açık bırakılmamalıdır.
+bool su0 = input.bool(true, "Kurulum: BOS", inline="su1", group=GX)
+bool su1 = input.bool(true, "CHoCH", inline="su1", group=GX)
+bool su2 = input.bool(true, "MSS", inline="su1", group=GX)
+bool su3 = input.bool(true, "Süpürme", inline="su2", group=GX)
+bool su4 = input.bool(true, "OB", inline="su2", group=GX)
+bool su5 = input.bool(true, "Sıkışmadan çıkış", inline="su2", group=GX)
+bool su6 = input.bool(true, "Bant testi", inline="su3", group=GX)
+bool su7 = input.bool(true, "OTE", inline="su3", group=GX)
+bool su8 = input.bool(true, "FVG", inline="su3", group=GX, tooltip="İşareti kaldırılan kurulum türü sinyal üretmez. Performans raporunda (Kurulum türleri) hem örneklem içinde hem dışında eksi olan türleri kapatın; 30 işlemden az olan türe göre karar vermeyin.")
+bool rg0 = input.bool(true, "Rejim: Yatay", inline="rg1", group=GX)
+bool rg1 = input.bool(true, "Güçlü trend", inline="rg1", group=GX)
+bool rg2 = input.bool(true, "Sıkışma rejimi", inline="rg2", group=GX)
+bool rg3 = input.bool(true, "Genişleme", inline="rg2", group=GX)
+bool rg4 = input.bool(true, "Geçiş", inline="rg2", group=GX, tooltip="İşareti kaldırılan piyasa rejiminde sinyal verilmez. Rejimler panonun Piyasa görünümünde ve raporun Rejimler bölümünde görünür.")
+int addL = input.int(0, "LONG için ek skor", minval=0, maxval=40, inline="ad", group=GX)
+int addS = input.int(0, "SHORT için ek skor", minval=0, maxval=40, inline="ad", group=GX, tooltip="Bu yöndeki sinyal için 'En düşük sinyal skoru'na eklenir. Raporda bir yön zayıfsa yalnızca o yönün eşiğini yükseltin.")
+int atrLo = input.int(0, "ATR yüzdeliği en az", minval=0, maxval=100, inline="atr", group=GX)
+int atrHi = input.int(100, "en çok", minval=0, maxval=100, inline="atr", group=GX, tooltip="ATR'nin son 200 mumdaki yüzdeliği. Çok düşük oynaklıkta hedefler küçük kalır, çok yüksekte stoplar rastgele patlar. 0 / 100 = kapalı. Örnek deneme: 20 / 90.")
+bool useHours = input.bool(false, "Saat filtresi", inline="hr", group=GX)
+int hFrom = input.int(9, "başlangıç", minval=0, maxval=23, inline="hr", group=GX)
+int hTo = input.int(1, "bitiş", minval=0, maxval=23, inline="hr", group=GX, tooltip="Giriş saati (sinyal mumunun kapanışı) bu aralıkta olmalı. Başlangıç dahil, bitiş hariç; gece yarısını aşabilir (9 → 1 = 09:00–01:00). Başlangıç = bitiş ise tüm gün.")
+string hTz = input.string("Europe/Istanbul", "Saat dilimi", options=["Europe/Istanbul", "Etc/UTC", "Europe/London", "America/New_York"], group=GX)
+int stackMin = input.int(0, "Footprint dengesizlik yığını en az (satır)", minval=0, maxval=10, group=GX, tooltip="Sinyal mumu ya da önceki 2 mumdan birinde, sinyal yönünde art arda bu kadar dengesizlik satırı olmalı (LONG: alış, SHORT: satış). 0 = kapalı. Footprint verisi olmayan mumlarda bu şart atlanır. Öneri: 3.")
+bool cvdConf = input.bool(false, "Gün CVD'si sinyal yönünde olsun", group=GX, tooltip="LONG için günün birikimli deltası artı, SHORT için eksi olmalı. Hacim verisi yoksa atlanır.")
+bool sweepAbs = input.bool(false, "Süpürme sinyali emilim balonu istesin", inline="ab", group=GX)
+int absLook = input.int(3, "en fazla (mum önce)", minval=0, maxval=20, inline="ab", group=GX, tooltip="Likidite süpürmesi kurulumunda, son bu kadar mum içinde emilim balonu olmalı: LONG için düşüş dizisinden sonra en az 1,5 kat hacim (yeşil alıcı balonu), SHORT için yükseliş dizisinden sonra (kırmızı satıcı balonu). Diğer kurulumları etkilemez.")
+int dayLossMax = input.int(0, "Risk kalkanı: günde en fazla kayıp", minval=0, maxval=10, group=GX, tooltip="Gün içinde bu kadar kayıpla kapanan işlemden sonra o gün yeni sinyal verilmez (gün, borsa saatine göre). 0 = kapalı. Öneri: 2.")
+int streakMax = input.int(0, "Art arda kayıpta duraklat", minval=0, maxval=20, inline="st", group=GX)
+int pauseBars = input.int(24, "süre (mum)", minval=1, maxval=500, inline="st", group=GX, tooltip="Art arda bu kadar kayıptan sonra belirtilen mum sayısı kadar sinyal verilmez. 0 = kapalı. Öneri: 5 kayıp / 24 mum.")
+
+bool dayMode = styleMode == "Day trade"
+string sensE = dayMode ? "Kısa" : sensMode
+string macroE = dayMode ? "İşaretle" : macroUse
+string mtfE = dayMode ? "Çoğunluk" : mtfMode
+int gapE = dayMode ? 2 : minGap
+
+const int SWING = 5
+const int MOMLEN = 14
+const int SMOOTH = 5
+const int EXTREME = 45
+const int CVDLEN = 20
+const int FLATLEN = 14
+const int SMCLEN = 8
+const int OBLIFE = 300
+const int SETUP = 5
+const float MINEFF = 0.12
+
+int trendLenE = sensE == "Kısa" ? 24 : sensE == "Normal" ? 48 : 72
+float widthE = sensE == "Kısa" ? 1.1 : sensE == "Normal" ? 1.5 : 1.6
+int macroLen = math.min(240, math.max(72, trendLenE * 3))
+color ink = chart.fg_color
+float tick = syminfo.mintick
+bool done = barstate.isconfirmed
+
+// ── Varlık ve seans ─────────────────────────────────────────────────────────
+string tkU = str.upper(syminfo.ticker)
+bool isNas = str.contains(tkU, "NAS100") or str.contains(tkU, "US100") or str.contains(tkU, "NDX") or str.contains(tkU, "USTEC") or str.contains(tkU, "NASDAQ100") or (syminfo.type == "futures" and (str.startswith(tkU, "NQ") or str.startswith(tkU, "MNQ")))
+bool isJpy = str.contains(tkU, "JPY")
+bool inLdn = not na(time(timeframe.period, "0700-1200:1234567", "Europe/London"))
+bool inNy = not na(time(timeframe.period, "0800-1700:1234567", "America/New_York"))
+bool inNyCash = not na(time(timeframe.period, "0900-1600:1234567", "America/New_York"))
+bool inTokyo = not na(time(timeframe.period, "0900-1200:1234567", "Asia/Tokyo"))
+int utcHour = hour(time, "UTC")
+bool legacySess = utcHour >= 7 and utcHour < 17
+bool isCrypto = syminfo.type == "crypto"
+bool autoSess = isNas ? inNyCash : isCrypto ? legacySess : (inLdn or inNy or (isJpy and inTokyo))
+bool sessOK = not dayMode or sessMode == "Kapalı" or (sessMode == "Otomatik (varlığa göre)" ? autoSess : legacySess)
+
+// ── Trend motoru ─────────────────────────────────────────────────────────────
+f_next(simple string tf) =>
+    int secs = timeframe.in_seconds(tf)
+    string out = switch
+        secs < 300 => "5"
+        secs < 900 => "15"
+        secs < 3600 => "60"
+        secs < 14400 => "240"
+        secs < 86400 => "1D"
+        secs < 604800 => "1W"
+        secs < 2592000 => "1M"
+        secs < 7776000 => "3M"
+        => "12M"
+    out
+
+f_trend(simple int n, simple float k) =>
+    float travel = math.sum(math.abs(hlc3 - hlc3[1]), n)
+    float e = travel > 0 ? math.min(1.0, math.abs(hlc3 - hlc3[n]) / travel) : 0.0
+    float a = 2.0 / (n + 1.0)
+    float gain = a + (0.46 - a) * e * e
+    var float mid = na
+    mid := na(mid[1]) ? hlc3 : mid[1] + gain * (hlc3 - mid[1])
+    float pad = ta.atr(14) * k * (1.15 - 0.45 * e)
+    var int side = 0
+    if close > mid + pad
+        side := 1
+    else if close < mid - pad
+        side := -1
+    [mid, pad, side, e]
+
+f_closedTrend() =>
+    [_, _, side, _] = f_trend(trendLenE, widthE)
+    side[1]
+
+float atr = ta.atr(14)
+float atr200 = ta.atr(200)
+float v = math.max(0.0, nz(volume, 0.0))
+float meanV = ta.sma(v, 20)[1]
+// Göreli hacim: varsayılan son 20 mumun ortalaması; isteğe bağlı haftanın aynı gün ve saatinin geçmiş ortalaması
+var array<float> hourVol = array.new<float>(168, 0.0)
+var array<int> hourCnt = array.new<int>(168, 0)
+float rvBase = meanV
+if seasonal and timeframe.in_seconds() == 3600
+    int hs = (dayofweek(time, "UTC") - 1) * 24 + hour(time, "UTC")
+    float hv0 = array.get(hourVol, hs)
+    int hc0 = array.get(hourCnt, hs)
+    if hc0 >= 4 and hv0 > 0
+        rvBase := hv0
+    if done and v > 0
+        array.set(hourVol, hs, hc0 == 0 ? v : hv0 + (v - hv0) / math.min(12, hc0 + 1))
+        array.set(hourCnt, hs, hc0 + 1)
+float relV = not na(rvBase) and rvBase > 0 ? v / rvBase : 0.0
+[mid, pad, trend, efficiency] = f_trend(trendLenE, widthE)
+[macroMid, macroPad, macroSide, macroEff] = f_trend(macroLen, 1.6)
+float ceiling = mid + pad
+float floorBand = mid - pad
+
+var int phase = 0
+var int pending = 0
+var int streak = 0
+var int epoch = 0
+bool phaseChanged = false
+int candidate = trend == 1 and close > mid ? 1 : trend == -1 and close < mid ? -1 : 0
+if done
+    if candidate == 0 or candidate == phase
+        pending := 0
+        streak := 0
+    else
+        streak := candidate == pending ? streak + 1 : 1
+        pending := candidate
+        if streak >= confirmBars
+            phase := candidate
+            epoch += 1
+            phaseChanged := true
+            pending := 0
+            streak := 0
+
+bool testUp = done and trend == 1 and trend[1] == 1 and close[1] > ceiling[1] and low <= ceiling and low >= floorBand and close > mid and close > open
+bool testDn = done and trend == -1 and trend[1] == -1 and close[1] < floorBand[1] and high >= floorBand and high <= ceiling and close < mid and close < open
+
+string tf1 = f_next(timeframe.period)
+string tf2 = f_next(tf1)
+string tf3 = f_next(tf2)
+int secondsChart = timeframe.in_seconds()
+bool valid1 = timeframe.in_seconds(tf1) > secondsChart
+bool valid2 = timeframe.in_seconds(tf2) > secondsChart and tf2 != tf1
+bool valid3 = timeframe.in_seconds(tf3) > secondsChart and tf3 != tf2
+int h1 = valid1 ? request.security(syminfo.tickerid, tf1, f_closedTrend(), lookahead=barmerge.lookahead_on) : na
+int h2 = valid2 ? request.security(syminfo.tickerid, tf2, f_closedTrend(), lookahead=barmerge.lookahead_on) : na
+int h3 = valid3 ? request.security(syminfo.tickerid, tf3, f_closedTrend(), lookahead=barmerge.lookahead_on) : na
+int voters = (valid1 ? 1 : 0) + (valid2 ? 1 : 0) + (valid3 ? 1 : 0)
+int votesUp = (h1 == 1 ? 1 : 0) + (h2 == 1 ? 1 : 0) + (h3 == 1 ? 1 : 0)
+int votesDn = (h1 == -1 ? 1 : 0) + (h2 == -1 ? 1 : 0) + (h3 == -1 ? 1 : 0)
+int required = mtfE == "Oy birliği" ? voters : int(math.floor(voters / 2.0)) + 1
+// Geçerli üst periyot kalmadıysa (ör. çok büyük grafik periyodu) filtre atlanır ve panoda belirtilir
+bool htfUp = mtfE == "Bilgi" or voters == 0 or votesUp >= required
+bool htfDn = mtfE == "Bilgi" or voters == 0 or votesDn >= required
+
+// ── Delta ve momentum ────────────────────────────────────────────────────────
+f_signedVol() =>
+    float qty = nz(volume, 0.0)
+    float direction = close > open ? 1.0 : close < open ? -1.0 : math.sign(nz(close - close[1], 0.0))
+    direction * qty
+
+// Gerçek footprint verisi (Premium / Ultimate): mumun her fiyat satırındaki alış / satış hacmi
+footprint fpReq = na
+if fpUse
+    fpReq := request.footprint(fpTicks, vaPct)
+float fpBuyV = 0.0
+float fpSellV = 0.0
+if not na(fpReq)
+    fpBuyV := nz(fpReq.buy_volume())
+    fpSellV := nz(fpReq.sell_volume())
+float fpVolBar = fpBuyV + fpSellV
+
+string subTF = secondsChart <= 1800 ? "1" : secondsChart <= 14400 ? "5" : secondsChart < 86400 ? "15" : secondsChart < 604800 ? "60" : "240"
+bool getSub = secondsChart > 60 and deltaSrc != "Sadece tahmin (CLV)"
+[parts, sizes] = request.security_lower_tf(syminfo.tickerid, getSub ? subTF : timeframe.period, [f_signedVol(), nz(volume, 0.0)], ignore_invalid_timeframe=true)
+bool gotParts = getSub and array.size(parts) > 0
+float subNet = gotParts ? nz(array.sum(parts), 0.0) : 0.0
+float subVol = gotParts ? nz(array.sum(sizes), 0.0) : 0.0
+float clv = high > low ? math.max(-1.0, math.min(1.0, (2.0 * close - high - low) / (high - low))) : 0.0
+float proxySum = math.sum(v * clv, CVDLEN)
+float proxyTotal = math.sum(v, CVDLEN)
+float microSum = math.sum(subNet, CVDLEN)
+float microTotal = math.sum(subVol, CVDLEN)
+float complete = math.sum(subVol > 0 ? 1.0 : 0.0, CVDLEN)
+float fpSum = math.sum(fpBuyV - fpSellV, CVDLEN)
+float fpTotal = math.sum(fpVolBar, CVDLEN)
+float fpCount = math.sum(fpVolBar > 0 ? 1.0 : 0.0, CVDLEN)
+// Veri kalitesi denetimi (her mum): alt periyot mumlarının en az %90'ı gelmiş ve toplam hacim mumun hacmiyle ±%10 tutmalı;
+// footprint hacmi de mumun hacmiyle ±%10 tutmalı. Canlı mumda beklenen alt mum sayısı geçen süreye göre hesaplanır.
+int subExpBar = getSub ? math.max(1, int(math.ceil((math.min(timenow, time_close) - time) / (1000.0 * timeframe.in_seconds(subTF))))) : 0
+float subCov = getSub ? math.min(1.0, array.size(sizes) / float(math.max(1, subExpBar))) : 0.0
+bool goodSub = gotParts and subCov >= 0.9 and v > 0 and math.abs(subVol / v - 1.0) <= 0.1
+bool goodFp = fpVolBar > 0 and (v == 0 or math.abs(fpVolBar / v - 1.0) <= 0.1)
+float goodSubN = math.sum(goodSub ? 1.0 : 0.0, CVDLEN)
+float goodFpN = math.sum(goodFp ? 1.0 : 0.0, CVDLEN)
+// Kaynak sırası: Otomatik = mum içi → footprint → CLV • Footprint öncelikli = footprint → mum içi → CLV • Sadece tahmin = CLV
+bool clvOnly = deltaSrc == "Sadece tahmin (CLV)"
+bool fpFull = not clvOnly and (strictData ? goodFpN == CVDLEN : fpCount == CVDLEN) and fpTotal > 0
+bool subFull = not clvOnly and (strictData ? goodSubN == CVDLEN : complete == CVDLEN) and microTotal > 0
+bool useFp = fpFull and (deltaSrc == "Footprint öncelikli (Premium)" or not subFull)
+bool useSub = not useFp and subFull
+bool volOK = useFp or useSub or (v > 0 and proxyTotal > 0)
+float cvd = useFp ? fpSum : useSub ? microSum : volOK ? proxySum : na
+float totalVol = useFp ? fpTotal : useSub ? microTotal : proxyTotal
+float deltaPct = volOK and totalVol > 0 ? math.max(-100.0, math.min(100.0, 100.0 * cvd / totalVol)) : na
+
+// Mum deltası (balonlar ve CVD için): footprint > mum içi > CLV
+float barNet = fpVolBar > 0 ? fpBuyV - fpSellV : gotParts and subVol > 0 ? subNet : v * clv
+float barVolD = fpVolBar > 0 ? fpVolBar : gotParts and subVol > 0 ? subVol : v
+float barDPct = barVolD > 0 ? 100.0 * barNet / barVolD : 0.0
+// Veri kalitesi: A footprint (tutarlı) • B tam ve tutarlı alt periyot • C eksik / tutarsız veri • D CLV tahmini • Yok
+string dClass = useFp and goodFpN == CVDLEN ? "A" : useSub and goodSubN == CVDLEN ? "B" : useFp or useSub or gotParts ? "C" : volOK ? "D" : "Yok"
+bool dataOK = not noWeakData or dClass == "A" or dClass == "B"
+// Oturum CVD'si: gün ve hafta başında sıfırlanır
+var float cvdDay = 0.0
+var float cvdWeek = 0.0
+if timeframe.change("D")
+    cvdDay := 0.0
+if timeframe.change("W")
+    cvdWeek := 0.0
+cvdDay += barNet
+cvdWeek += barNet
+
+float travelMom = math.sum(math.abs(ta.change(close)), MOMLEN)
+float signedEff = travelMom > 0 ? (close - close[MOMLEN]) / travelMom : 0.0
+float centered = travelMom > 0 ? 2.0 * nz(ta.rsi(close, MOMLEN), 50.0) - 100.0 : 0.0
+float rawWave = 0.55 * centered + 45.0 * signedEff
+float adapt = 0.21 + 0.57 * math.abs(signedEff)
+var float wave = na
+wave := na(wave[1]) or travelMom == 0 ? rawWave : wave[1] + adapt * (rawWave - wave[1])
+float signalLine = ta.ema(wave, SMOOTH)
+
+// ── Fiyat yapısı (sinyal olayları) ──────────────────────────────────────────
+float ph = ta.pivothigh(high, SWING, SWING)
+float pl = ta.pivotlow(low, SWING, SWING)
+var float lastHi = na
+var float lastLo = na
+var int hiBar = na
+var int loBar = na
+var bool highLive = false
+var bool lowLive = false
+var bool highSwept = false
+var bool lowSwept = false
+var float legTop = na
+var float legBot = na
+var int legSide = 0
+bool breakUp = done and highLive and close > lastHi
+bool breakDn = done and lowLive and close < lastLo
+bool sweepUp = done and lowLive and not lowSwept and low < lastLo and close > lastLo
+bool sweepDn = done and highLive and not highSwept and high > lastHi and close < lastHi
+if breakUp
+    highLive := false
+if breakDn
+    lowLive := false
+if sweepUp
+    lowSwept := true
+if sweepDn
+    highSwept := true
+if done and not na(ph)
+    if not na(loBar) and (na(hiBar) or loBar > hiBar) and ph > lastLo
+        legTop := ph
+        legBot := lastLo
+        legSide := 1
+    lastHi := ph
+    hiBar := bar_index - SWING
+    highLive := true
+    highSwept := false
+if done and not na(pl)
+    if not na(hiBar) and (na(loBar) or hiBar > loBar) and lastHi > pl
+        legTop := lastHi
+        legBot := pl
+        legSide := -1
+    lastLo := pl
+    loBar := bar_index - SWING
+    lowLive := true
+    lowSwept := false
+if done and legSide != 0 and (close > legTop or close < legBot)
+    legSide := 0
+float leg = legTop - legBot
+bool inLeg = legSide != 0 and legSide == trend and leg >= atr
+float oteTop = inLeg ? (legSide == 1 ? legTop - 0.618 * leg : legBot + 0.786 * leg) : na
+float oteBot = inLeg ? (legSide == 1 ? legTop - 0.786 * leg : legBot + 0.618 * leg) : na
+bool oteUp = done and inLeg and legSide == 1 and low <= oteTop and low > legBot and close > oteTop and close > open
+bool oteDn = done and inLeg and legSide == -1 and high >= oteBot and high < legTop and close < oteBot and close < open
+
+float recentTop = ta.highest(high, FLATLEN)[1]
+float recentBot = ta.lowest(low, FLATLEN)[1]
+float flatPath = math.sum(math.abs(close - close[1]), FLATLEN)
+float flatEff = flatPath > 0 ? math.abs(close - close[FLATLEN]) / flatPath : 0.0
+bool compressed = recentTop - recentBot > tick * 3 and recentTop - recentBot <= atr[1] * compK and flatEff[1] < compEff
+var float rangeHi = na
+var float rangeLo = na
+var int rangeStart = na
+var int rangeWait = 0
+if done and na(rangeStart) and compressed and bar_index >= rangeWait
+    rangeHi := recentTop
+    rangeLo := recentBot
+    rangeStart := bar_index
+bool releaseUp = done and not na(rangeStart) and close > rangeHi
+bool releaseDn = done and not na(rangeStart) and close < rangeLo
+if done and not na(rangeStart) and (releaseUp or releaseDn or bar_index - rangeStart >= FLATLEN * 3)
+    rangeStart := na
+    rangeWait := bar_index + FLATLEN
+
+type Zone
+    int side
+    float top
+    float bot
+    int born
+    int state
+
+var array<Zone> obList = array.new<Zone>()
+bool obTouchUp = false
+bool obTouchDn = false
+if done and array.size(obList) > 0
+    for k = array.size(obList) - 1 to 0
+        Zone o = array.get(obList, k)
+        bool kill = bar_index - o.born > OBLIFE
+        if not kill
+            bool through = o.side == 1 ? close < o.bot : close > o.top
+            if through
+                if o.state == 0
+                    o.state := 1
+                    o.side := -o.side
+                    o.born := bar_index
+                else
+                    kill := true
+            else if o.side == 1 and low <= o.top and close > o.top
+                obTouchUp := true
+            else if o.side == -1 and high >= o.bot and close < o.bot
+                obTouchDn := true
+        if kill
+            array.remove(obList, k)
+
+float sPH = ta.pivothigh(high, SMCLEN, SMCLEN)
+float sPL = ta.pivotlow(low, SMCLEN, SMCLEN)
+var float sHi = na
+var int sHiBar = na
+var bool sHiOpen = false
+var float sLo = na
+var int sLoBar = na
+var bool sLoOpen = false
+if done and sHiOpen and close > sHi
+    sHiOpen := false
+    int n = math.min(bar_index - sHiBar, 200)
+    float mn = low[1]
+    int pick = 1
+    for i = 1 to n
+        if low[i] < mn
+            mn := low[i]
+            pick := i
+    if lastOpp
+        for j = 1 to n
+            if close[j] < open[j]
+                pick := j
+                break
+    array.push(obList, Zone.new(1, high[pick], low[pick], bar_index - pick, 0))
+    if array.size(obList) > 20
+        array.shift(obList)
+if done and sLoOpen and close < sLo
+    sLoOpen := false
+    int n = math.min(bar_index - sLoBar, 200)
+    float mx = high[1]
+    int pick = 1
+    for i = 1 to n
+        if high[i] > mx
+            mx := high[i]
+            pick := i
+    if lastOpp
+        for j = 1 to n
+            if close[j] > open[j]
+                pick := j
+                break
+    array.push(obList, Zone.new(-1, high[pick], low[pick], bar_index - pick, 0))
+    if array.size(obList) > 20
+        array.shift(obList)
+if done and not na(sPH)
+    sHi := sPH
+    sHiBar := bar_index - SMCLEN
+    sHiOpen := true
+if done and not na(sPL)
+    sLo := sPL
+    sLoBar := bar_index - SMCLEN
+    sLoOpen := true
+
+// Yapı değişimi (CHoCH / MSS), güçlü gövde ve FVG: isteğe bağlı kurulumlar (varsayılan kapalı; CHoCH / MSS yalnızca etiket)
+float spreadBar = math.max(tick, high - low)
+bool displacement = math.abs(close - open) >= 0.8 * atr and math.abs(close - open) >= 0.65 * spreadBar
+var int structure = 0
+bool chochUp = breakUp and structure == -1
+bool chochDn = breakDn and structure == 1
+if breakUp or breakDn
+    structure := breakUp ? 1 : -1
+bool brkUpOK = breakUp and (not useDisp or displacement)
+bool brkDnOK = breakDn and (not useDisp or displacement)
+var float gapTop = na
+var float gapBot = na
+var int gapDir = 0
+var int gapBorn = na
+var float gapFill = 0.0
+bool gapLong = done and gapDir == 1 and low <= gapTop and close > gapTop and bar_index - gapBorn <= 100
+bool gapShort = done and gapDir == -1 and high >= gapBot and close < gapBot and bar_index - gapBorn <= 100
+if done
+    if gapDir != 0
+        gapFill := math.max(gapFill, math.min(1.0, (gapDir == 1 ? gapTop - low : high - gapBot) / math.max(tick, gapTop - gapBot)))
+    if gapLong or gapShort or bar_index - gapBorn > 100 or (gapDir == 1 and low <= gapBot) or (gapDir == -1 and high >= gapTop)
+        gapDir := 0
+    if low > high[2] + 0.15 * atr or high < low[2] - 0.15 * atr
+        gapFill := 0.0
+        gapBorn := bar_index
+        gapDir := low > high[2] ? 1 : -1
+        gapTop := gapDir == 1 ? low : low[2]
+        gapBot := gapDir == 1 ? high[2] : high
+bool fvgUp = useFvg and gapLong
+bool fvgDn = useFvg and gapShort
+
+// ── Piyasa rejimi (Pro) ─────────────────────────────────────────────────────
+// 0 Yatay • 1 Güçlü trend • 2 Sıkışma • 3 Genişleme • 4 Geçiş. Yönden ayrı hesaplanır.
+float atrBase = ta.sma(atr, 100)
+float atrRatio = atrBase > 0 ? atr / atrBase : 1.0
+float atrRank = ta.percentrank(atr, 200)
+float extAtr = atr > 0 ? (close - mid) / atr : 0.0
+int regime = compressed or (nz(atrRank, 50.0) < 20 and efficiency < 0.2) ? 2 : atrRatio > 1.3 and relV > 1.2 ? 3 : trend != 0 and efficiency >= 0.3 and math.sign(mid - nz(mid[1], mid)) == trend ? 1 : efficiency < MINEFF ? 0 : 4
+bool overExt = math.abs(extAtr) > extMax
+f_regName(int r, int d) =>
+    r == 1 ? (d == 1 ? "Güçlü yükseliş" : d == -1 ? "Güçlü düşüş" : "Güçlü trend") : r == 2 ? "Sıkışma" : r == 3 ? "Genişleme" : r == 0 ? "Yatay" : "Geçiş"
+string regName = f_regName(regime, trend)
+bool regOkUp = regFilter == "Kapalı" or (regime != 0 and not (regFilter == "Yatay ve aşırı uzamada engelle" and overExt and extAtr > 0))
+bool regOkDn = regFilter == "Kapalı" or (regime != 0 and not (regFilter == "Yatay ve aşırı uzamada engelle" and overExt and extAtr < 0))
+
+// ── Isı ve skor ──────────────────────────────────────────────────────────────
+f_unit(float x) =>
+    math.max(0.0, math.min(1.0, nz(x, 0.0)))
+
+float normATR = math.max(nz(atr, high - low), tick)
+float rawHeat = 29.0 * f_unit(phase * (close - mid) / (1.9 * normATR)) + 25.0 * f_unit(phase * (close - close[3]) / (1.7 * normATR)) + 18.0 * f_unit(phase * signedEff / 0.66) + 16.0 * f_unit(phase * wave / 63.0) + 12.0 * f_unit(phase * (close - open) / (0.82 * normATR))
+float heat = phase == 0 ? 0.0 : phaseChanged ? rawHeat : 0.8 * rawHeat + 0.2 * nz(rawHeat[1], rawHeat)
+
+int ageZoneUp = ta.barssince(obTouchUp or oteUp or sweepUp or releaseUp)
+int ageZoneDn = ta.barssince(obTouchDn or oteDn or sweepDn or releaseDn)
+f_score(int dir) =>
+    float s = 0.25 * heat
+    s += voters > 0 ? 20.0 * (dir == 1 ? votesUp : votesDn) / voters : 10.0
+    s += macroSide == dir ? 20.0 : macroSide == 0 ? 10.0 : 0.0
+    s += volOK and dir * nz(deltaPct) > 0 ? 15.0 * math.min(1.0, math.abs(nz(deltaPct)) / 30.0) : 0.0
+    s += 10.0 * math.min(1.0, relV / 1.5)
+    s += nz(dir == 1 ? ageZoneUp : ageZoneDn, 999) <= SETUP ? 10.0 : 0.0
+    int(math.round(math.min(100.0, s)))
+
+int scoreUp = f_score(1)
+int scoreDn = f_score(-1)
+
+// ── Üst periyot dönemi ve profil önbelleği ──────────────────────────────────
+string htf = htfSel != "Otomatik" ? htfSel : secondsChart < 3600 ? "D" : secondsChart < 86400 ? "W" : "M"
+var array<int> pStart = array.new<int>()
+var array<float> pOpen = array.new<float>()
+// Kapanmış dönem mumları (açılış / yüksek / düşük / kapanış) ve canlı dönemin yüksek / düşüğü
+var array<float> cO = array.new<float>()
+var array<float> cH = array.new<float>()
+var array<float> cL = array.new<float>()
+var array<float> cC = array.new<float>()
+var float runHi = na
+var float runLo = na
+// Dönem VWAP'ı (dönem başından çapalı)
+var float vwSumPV = 0.0
+var float vwSumV = 0.0
+// Dönem kapanışında sabitlenen önceki dönem seviyeleri (geçmişte de kullanılabilir; son mumdaki ATR'ye bağlı değildir)
+var float pvPocS = na
+var float pvVahS = na
+var float pvValS = na
+var float pvHiS = na
+var float pvLoS = na
+var float pvVwS = na
+var int pvFpNS = 0
+var int pvAllS = 0
+var bool virgin = false
+// Mum mum biriken profil: sabit NB kutuluk ızgara; fiyat ızgaradan taşarsa kutu adımı ikiye katlanır ve hacim yeniden dağıtılır
+const int NB = 120
+var array<float> histV = array.new<float>(NB, 0.0)
+var array<float> histB = array.new<float>(NB, 0.0)
+var array<float> oldV = array.new<float>(NB, 0.0)
+var array<float> oldB = array.new<float>(NB, 0.0)
+var float basePx = na
+var float dxPx = na
+var float oldBase = na
+var float oldDx = na
+var int fpN = 0
+var int fpAll = 0
+var bool fullPeriod = false
+f_idx(float price, float base, float dx) =>
+    int(math.max(0, math.min(NB - 1, math.floor((price - base) / dx))))
+// Hacmi [bot, top] aralığına, kutularla kesişme oranında dağıtır (alış payı ayrı tutulur)
+f_dist(array<float> a, array<float> b, float base, float dx, float bot, float top, float qty, float buys) =>
+    int i0 = f_idx(bot, base, dx)
+    int i1 = math.max(i0, f_idx(top - dx * 0.000001, base, dx))
+    float span = top - bot
+    for i = i0 to i1
+        float k = span <= 0 or i0 == i1 ? 1.0 : math.max(0.0, math.min(top, base + (i + 1) * dx) - math.max(bot, base + i * dx)) / span
+        array.set(a, i, array.get(a, i) + qty * k)
+        array.set(b, i, array.get(b, i) + buys * k)
+f_rebin(array<float> a, array<float> b, float base, float dx, array<float> dest, array<float> destB, float dBase, float dDx) =>
+    for j = 0 to NB - 1
+        if array.get(a, j) > 0
+            f_dist(dest, destB, dBase, dDx, base + j * dx, base + (j + 1) * dx, array.get(a, j), array.get(b, j))
+
+// Değer alanı (TradingView kuralı): POC'tan başlar; üstteki iki satırın toplamı alttaki iki satırla
+// karşılaştırılır, büyük olan çift eklenir; toplamın vaPct'i dolana kadar devam eder
+f_va(array<float> pv, int pct) =>
+    int nb = array.size(pv)
+    float tot = array.sum(pv)
+    int pocI = array.indexof(pv, array.max(pv))
+    int lo = pocI
+    int hi = pocI
+    float acc = array.get(pv, pocI)
+    while acc < tot * pct / 100.0 and (lo > 0 or hi < nb - 1)
+        float up1 = 0.0
+        float up2 = 0.0
+        float dn1 = 0.0
+        float dn2 = 0.0
+        if hi + 1 < nb
+            up1 := array.get(pv, hi + 1)
+        if hi + 2 < nb
+            up2 := array.get(pv, hi + 2)
+        if lo - 1 >= 0
+            dn1 := array.get(pv, lo - 1)
+        if lo - 2 >= 0
+            dn2 := array.get(pv, lo - 2)
+        if hi < nb - 1 and (lo == 0 or up1 + up2 >= dn1 + dn2)
+            if hi + 2 < nb
+                hi += 2
+                acc += up1 + up2
+            else
+                hi += 1
+                acc += up1
+        else
+            if lo - 2 >= 0
+                lo -= 2
+                acc += dn1 + dn2
+            else
+                lo -= 1
+                acc += dn1
+    [pocI, lo, hi]
+bool htfNew = timeframe.change(htf)
+if htfNew
+    // Kapanan dönem sabitlenir: yüksek / düşük / VWAP koşan değerlerden, POC / VAH / VAL biriken profilden.
+    // Grafik başındaki kısmi dönem için POC / VA hesaplanmaz.
+    if array.size(pStart) > 0
+        pvHiS := runHi
+        pvLoS := runLo
+        pvVwS := vwSumV > 0 ? vwSumPV / vwSumV : na
+        pvFpNS := fpN
+        pvAllS := fpAll
+        pvPocS := na
+        pvVahS := na
+        pvValS := na
+        if fullPeriod and not na(basePx) and array.max(histV) > 0
+            [pI, vLo, vHi] = f_va(histV, vaPct)
+            pvPocS := basePx + dxPx * (pI + 0.5)
+            pvVahS := basePx + dxPx * (vHi + 1)
+            pvValS := basePx + dxPx * vLo
+        virgin := not na(pvPocS)
+    if array.size(pOpen) > 0 and not na(runHi)
+        array.push(cO, array.last(pOpen))
+        array.push(cH, runHi)
+        array.push(cL, runLo)
+        array.push(cC, close[1])
+        if array.size(cO) > 6
+            array.shift(cO)
+            array.shift(cH)
+            array.shift(cL)
+            array.shift(cC)
+    array.push(pStart, bar_index)
+    array.push(pOpen, open)
+    if array.size(pStart) > 6
+        array.shift(pStart)
+        array.shift(pOpen)
+    runHi := high
+    runLo := low
+    vwSumPV := 0.0
+    vwSumV := 0.0
+else
+    runHi := math.max(nz(runHi, high), high)
+    runLo := math.min(nz(runLo, low), low)
+vwSumPV += hlc3 * v
+vwSumV += v
+float htfVwap = vwSumV > 0 ? vwSumPV / vwSumV : na
+float vwSlope = nz(htfVwap - htfVwap[3], 0.0)
+[dayVW, dayBandH, dayBandL] = ta.vwap(hlc3, timeframe.change("D"), 1.0)
+float weekVW = ta.vwap(hlc3, timeframe.change("W"))
+float monthVW = ta.vwap(hlc3, timeframe.change("M"))
+
+// Mumun alış payı: mum içi veri varsa alt periyot mumlarının yönüne göre, yoksa kapanış konumuna (CLV) göre
+float buyFrac = gotParts and subVol > 0 ? 0.5 + 0.5 * subNet / subVol : 0.5 + 0.5 * clv
+
+// Profil ızgarası: yeni dönemde sıfırlanır (önceki dönemin kutuları birleştirme seçeneği için saklanır)
+if htfNew or na(basePx)
+    oldV := array.copy(histV)
+    oldB := array.copy(histB)
+    oldBase := basePx
+    oldDx := dxPx
+    fullPeriod := htfNew and bar_index > 0
+    array.fill(histV, 0.0)
+    array.fill(histB, 0.0)
+    dxPx := math.max(tick, math.ceil(nz(atr200[1], nz(atr, high - low)) * 0.3 / tick) * tick)
+    basePx := math.floor(open / dxPx) * dxPx - 60 * dxPx
+    fpN := 0
+    fpAll := 0
+if low < basePx or high >= basePx + NB * dxPx
+    float tDx = dxPx
+    float tBase = basePx
+    while low < tBase or high >= tBase + NB * tDx
+        tBase -= 60 * tDx
+        tDx *= 2
+    array<float> av = array.new<float>(NB, 0.0)
+    array<float> ab = array.new<float>(NB, 0.0)
+    f_rebin(histV, histB, basePx, dxPx, av, ab, tBase, tDx)
+    histV := av
+    histB := ab
+    dxPx := tDx
+    basePx := tBase
+// Bu mumun hacmi: footprint satırları (satır mumun aralığına kırpılır) yoksa mum aralığına eşit yoğunlukla
+fpAll += 1
+bool usedRows = false
+int buyStack = 0
+int sellStack = 0
+if fpVolBar > 0 and last_bar_index - bar_index < fpDepth
+    int chainB = 0
+    int chainS = 0
+    for row in fpReq.rows()
+        float bv = nz(row.buy_volume())
+        float sv = nz(row.sell_volume())
+        if bv + sv > 0
+            float rb = math.max(low, row.down_price())
+            float rt = math.min(high, row.up_price())
+            f_dist(histV, histB, basePx, dxPx, rb, math.max(rb, rt), bv + sv, bv)
+            usedRows := true
+        chainB := row.has_buy_imbalance() ? chainB + 1 : 0
+        chainS := row.has_sell_imbalance() ? chainS + 1 : 0
+        buyStack := math.max(buyStack, chainB)
+        sellStack := math.max(sellStack, chainS)
+if usedRows
+    fpN += 1
+else if v > 0
+    f_dist(histV, histB, basePx, dxPx, low, high, v, v * buyFrac)
+// Önceki dönem POC'una henüz dokunulmadı mı (dokunulmamış POC)
+if not na(pvPocS) and low <= pvPocS and high >= pvPocS
+    virgin := false
+// Yazı birleştirme eşiği için yaklaşık görünür fiyat aralığı
+float visRng = ta.highest(high, 150) - ta.lowest(low, 150)
+
+f_lst(string st) => st == "Düz" ? line.style_solid : st == "Noktalı" ? line.style_dotted : line.style_dashed
+string infoSize = infoSz == "Minik" ? size.tiny : infoSz == "Normal" ? size.normal : infoSz == "Büyük" ? size.large : size.small
+string tSym = timeSym != "" ? timeSym + " " : ""
+
+// Üst periyottan, tekrar boyamayan veriler: önceki dönemin yüksek / düşüğü ve ortalama aralık
+[pdH, pdL, avgRng] = request.security(syminfo.tickerid, htf, [high[1], low[1], ta.sma(high - low, avgLen)[1]], lookahead=barmerge.lookahead_on)
+float rngPct = avgRng > 0 and not na(runHi) ? 100.0 * (runHi - runLo) / avgRng : na
+string rngName = htf == "D" ? "ADR" : htf == "W" ? "AWR" : htf == "M" ? "AMR" : "Ort. aralık"
+// Önceki dönem yükseği / düşüğü süpürüldü: fiyat seviyenin ötesine geçip mum kapanışında geri döndü
+bool sweepPdH = done and not na(pdH) and high > pdH and close < pdH
+bool sweepPdL = done and not na(pdL) and low < pdL and close > pdL
+bool rngHit = done and rngPct >= 100 and nz(rngPct[1]) < 100 and not htfNew
+
+// ── Seçici sinyal ───────────────────────────────────────────────────────────
+var int planSide = 0
+bool eventUp = brkUpOK or sweepUp or obTouchUp or releaseUp or testUp or oteUp or fvgUp
+bool eventDn = brkDnOK or sweepDn or obTouchDn or releaseDn or testDn or oteDn or fvgDn
+int ageAllUp = ta.barssince(eventUp)
+int ageAllDn = ta.barssince(eventDn)
+var array<string> srcNames = array.from("Kırılım (BOS)", "Yapı değişimi (CHoCH)", "Güçlü yapı değişimi (MSS)", "Likidite süpürmesi", "Order block teması", "Sıkışmadan çıkış", "Bant testi", "OTE geri çekilme", "FVG ilk dönüş")
+f_src(int d) =>
+    d == 1 ? (brkUpOK ? (chochUp ? (displacement ? 2 : 1) : 0) : sweepUp ? 3 : obTouchUp ? 4 : releaseUp ? 5 : testUp ? 6 : oteUp ? 7 : 8) : (brkDnOK ? (chochDn ? (displacement ? 2 : 1) : 0) : sweepDn ? 3 : obTouchDn ? 4 : releaseDn ? 5 : testDn ? 6 : oteDn ? 7 : 8)
+var int armSrc = -1
+var int sigSrc = -1
+var int armed = 0
+var int armedBar = na
+var float armExt = na
+var int signalEpoch = -1
+var int lastSignalDir = 0
+var int lastSignalBar = na
+bool ready = bar_index >= math.max(50, trendLenE + SMOOTH) and atr > 0
+bool locked = dayMode ? planSide != 0 : signalEpoch == epoch
+bool gapOK = na(lastSignalBar) or bar_index - lastSignalBar >= gapE
+if done
+    if phaseChanged or locked or (armed != 0 and bar_index - armedBar > SETUP)
+        armed := 0
+        armExt := na
+    // Kurulum açıkken olayın uç noktasını izle (yapısal stop için)
+    if armed != 0
+        armExt := armed == 1 ? math.min(nz(armExt, low), low) : math.max(nz(armExt, high), high)
+    if not locked and phase != 0 and (eventUp or eventDn)
+        int requested = eventUp and eventDn ? 0 : eventUp ? 1 : -1
+        if requested == phase
+            if armed != requested
+                armExt := requested == 1 ? low : high
+            armed := requested
+            armedBar := bar_index
+            armSrc := f_src(requested)
+        else if oppCancel
+            armed := 0
+            armExt := na
+bool flowUp = not needDelta or not volOK or deltaPct > 0
+bool flowDn = not needDelta or not volOK or deltaPct < 0
+bool bullRegime = trend == 1 and mid > mid[1] and close > mid and efficiency >= MINEFF
+bool bearRegime = trend == -1 and mid < mid[1] and close < mid and efficiency >= MINEFF
+bool momUp = wave > signalLine and wave > wave[1] and wave > -EXTREME
+bool momDn = wave < signalLine and wave < wave[1] and wave < EXTREME
+bool macroOkUp = macroE != "Engelle" or macroSide != -1
+bool macroOkDn = macroE != "Engelle" or macroSide != 1
+
+// Stop mesafesi (R birimi): en az stopK × ATR; yapısal modda olay ucu + tampon
+bool structStop = stopMode == "Yapısal + ATR"
+float structL = structStop and armed == 1 and not na(armExt) ? close - (armExt - stopBuf * atr) : 0.0
+float structS = structStop and armed == -1 and not na(armExt) ? (armExt + stopBuf * atr) - close : 0.0
+float unitL = math.max(stopK * atr, structL)
+float unitS = math.max(stopK * atr, structS)
+bool riskOkL = unitL <= maxStopK * atr
+bool riskOkS = unitS <= maxStopK * atr
+
+// Hedef alanı: girişten sinyal yönünde en yakın karşı seviye
+float hOpenNow = array.size(pOpen) > 0 ? array.last(pOpen) : na
+f_nearOpp(int d) =>
+    float best = na
+    array<float> lv = array.from(pdH, pdL, pvPocS, pvVahS, pvValS, hOpenNow)
+    for x in lv
+        if not na(x)
+            float dist = d * (x - close)
+            if dist > 0
+                best := na(best) ? dist : math.min(best, dist)
+    // Karşı yöndeki order block bölgeleri de hedef alanını daraltır
+    for z in obList
+        if z.side == -d
+            float zd = d * ((d == 1 ? z.bot : z.top) - close)
+            if zd > 0
+                best := na(best) ? zd : math.min(best, zd)
+    best
+float oppL = f_nearOpp(1)
+float oppS = f_nearOpp(-1)
+bool tgtOkL = not tgtFilter or na(oppL) or oppL >= unitL
+bool tgtOkS = not tgtFilter or na(oppS) or oppS >= unitS
+
+// Normalize skor (9 bileşen): verisi olmayan bileşen paydadan çıkarılır
+f_score2(int dir, float unitR, float opp) =>
+    float got = 0.0
+    float avail = 0.0
+    avail += 15
+    got += regime == 1 and trend == dir ? 15.0 : regime == 3 and trend == dir ? 12.0 : regime == 4 ? 7.0 : regime == 2 ? 3.0 : 0.0
+    avail += 15
+    got += phase == dir ? 15.0 * math.min(1.0, heat / 60.0) : 0.0
+    if voters > 0
+        avail += 15
+        got += 15.0 * (dir == 1 ? votesUp : votesDn) / voters
+    avail += 15
+    got += nz(dir == 1 ? ageAllUp : ageAllDn, 999) <= SETUP ? 15.0 : 0.0
+    if volOK
+        avail += 15
+        got += dir * nz(deltaPct) > 0 ? 15.0 * math.min(1.0, math.abs(nz(deltaPct)) / 30.0 + ((dir == 1 ? buyStack : sellStack) >= 3 ? 0.15 : 0.0)) : 0.0
+    if not na(htfVwap)
+        avail += 5
+        got += dir * (close - htfVwap) > 0 ? 5.0 : 0.0
+    if not na(pvPocS)
+        avail += 5
+        got += dir * (close - pvPocS) > 0 ? 5.0 : 0.0
+    avail += 5
+    got += (dir == 1 ? momUp : momDn) ? 5.0 : 0.0
+    if v > 0
+        avail += 5
+        got += 5.0 * math.min(1.0, relV / 1.5)
+    avail += 5
+    got += na(opp) or unitR <= 0 ? 5.0 : 5.0 * math.min(1.0, opp / unitR)
+    [int(math.round(100.0 * got / avail)), avail]
+[sc2Up, cov2Up] = f_score2(1, unitL, oppL)
+[sc2Dn, cov2Dn] = f_score2(-1, unitS, oppS)
+bool newScore = scoreModel == "Normalize (9 bileşen)"
+int scUp = newScore ? sc2Up : scoreUp
+int scDn = newScore ? sc2Dn : scoreDn
+
+// ── Sinyal laboratuvarı kontrolleri (varsayılanlarla hepsi geçer) ───────────
+f_setOn(int k) =>
+    k == 0 ? su0 : k == 1 ? su1 : k == 2 ? su2 : k == 3 ? su3 : k == 4 ? su4 : k == 5 ? su5 : k == 6 ? su6 : k == 7 ? su7 : su8
+f_regOn(int r) =>
+    r == 0 ? rg0 : r == 1 ? rg1 : r == 2 ? rg2 : r == 3 ? rg3 : rg4
+var int labStreak = 0
+var int labDayLoss = 0
+var int labPauseEnd = na
+bool labNewDay = timeframe.change("D")
+if labNewDay
+    labDayLoss := 0
+int labHour = hour(time_close, hTz)
+bool labHourOK = not useHours or hFrom == hTo or (hFrom < hTo ? labHour >= hFrom and labHour < hTo : labHour >= hFrom or labHour < hTo)
+bool labVolOK = na(atrRank) or (atrRank >= atrLo and atrRank <= atrHi)
+bool hasFp3 = fpVolBar > 0 or nz(fpVolBar[1]) > 0 or nz(fpVolBar[2]) > 0
+int stkB3 = math.max(buyStack, nz(buyStack[1]), nz(buyStack[2]))
+int stkS3 = math.max(sellStack, nz(sellStack[1]), nz(sellStack[2]))
+bool labStkL = stackMin == 0 or not hasFp3 or stkB3 >= stackMin
+bool labStkS = stackMin == 0 or not hasFp3 or stkS3 >= stackMin
+bool labCvdL = not cvdConf or v == 0 or cvdDay > 0
+bool labCvdS = not cvdConf or v == 0 or cvdDay < 0
+float labVolSma = ta.sma(nz(volume), bubLen)[1]
+bool labAbsBuy = labVolSma > 0 and math.sum(close > close[1] ? nz(volume) : 0.0, bubLen) == 0 and nz(volume) > labVolSma * 1.5
+bool labAbsSell = labVolSma > 0 and math.sum(close < close[1] ? nz(volume) : 0.0, bubLen) == 0 and nz(volume) > labVolSma * 1.5
+int labAbsBuyAge = ta.barssince(labAbsBuy)
+int labAbsSellAge = ta.barssince(labAbsSell)
+bool labAbsL = not sweepAbs or armSrc != 3 or (not na(labAbsBuyAge) and labAbsBuyAge <= absLook)
+bool labAbsS = not sweepAbs or armSrc != 3 or (not na(labAbsSellAge) and labAbsSellAge <= absLook)
+bool labShieldOK = (dayLossMax == 0 or labDayLoss < dayLossMax) and (na(labPauseEnd) or bar_index >= labPauseEnd)
+// Laboratuvar şartlarından hangileri tutmuyor (boş = hepsi tamam)
+f_lab(int d) =>
+    int scD = d == 1 ? scUp : scDn
+    string s = ""
+    s += armSrc < 0 or f_setOn(armSrc) ? "" : " kurulum-kapalı"
+    s += f_regOn(regime) ? "" : " rejim-kapalı"
+    s += scD < minScore or scD >= minScore + (d == 1 ? addL : addS) ? "" : " ek-skor"
+    s += labVolOK ? "" : " ATR-bandı"
+    s += labHourOK ? "" : " saat"
+    s += (d == 1 ? labStkL : labStkS) ? "" : " yığın"
+    s += (d == 1 ? labCvdL : labCvdS) ? "" : " CVD"
+    s += (d == 1 ? labAbsL : labAbsS) ? "" : " emilim"
+    s += labShieldOK ? "" : " risk-kalkanı"
+    s
+bool labActive = not (su0 and su1 and su2 and su3 and su4 and su5 and su6 and su7 and su8) or not (rg0 and rg1 and rg2 and rg3 and rg4) or addL > 0 or addS > 0 or atrLo > 0 or atrHi < 100 or useHours or stackMin > 0 or cvdConf or sweepAbs or dayLossMax > 0 or streakMax > 0
+string labFailL = f_lab(1)
+string labFailS = f_lab(-1)
+
+// Heikin Ashi, Renko vb. standart olmayan mumlarda fiyatlar gerçek değildir: sinyal verilmez
+bool chartOK = chart.is_standard
+bool goLong = done and ready and not locked and gapOK and sessOK and phase == 1 and armed == 1 and bullRegime and momUp and flowUp and htfUp and macroOkUp and riskOkL and regOkUp and tgtOkL and scUp >= minScore and dataOK and chartOK and labFailL == ""
+bool goShort = done and ready and not locked and gapOK and sessOK and phase == -1 and armed == -1 and bearRegime and momDn and flowDn and htfDn and macroOkDn and riskOkS and regOkDn and tgtOkS and scDn >= minScore and dataOK and chartOK and labFailS == ""
+
+// Sinyal yoksa hangi kontrol eksik (pano) ve elenen adayların sayımı (rapor)
+f_fail(int d) =>
+    string fs = ""
+    fs += sessOK ? "" : " seans"
+    fs += (d == 1 ? bullRegime : bearRegime) ? "" : " trend"
+    fs += (d == 1 ? momUp : momDn) ? "" : " momentum"
+    fs += (d == 1 ? flowUp : flowDn) ? "" : " delta"
+    fs += (d == 1 ? htfUp : htfDn) ? "" : " üst-periyot"
+    fs += (d == 1 ? macroOkUp : macroOkDn) ? "" : " makro"
+    fs += (d == 1 ? riskOkL and tgtOkL : riskOkS and tgtOkS) ? "" : " risk/hedef"
+    fs += (d == 1 ? regOkUp : regOkDn) ? "" : " rejim"
+    fs += (d == 1 ? scUp : scDn) >= minScore ? "" : " skor " + str.tostring(d == 1 ? scUp : scDn)
+    fs += dataOK ? "" : " veri(" + dClass + ")"
+    fs += chartOK ? "" : " standart-mum"
+    fs += d == 1 ? labFailL : labFailS
+    fs
+f_inc(array<int> a, int k) =>
+    array.set(a, k, array.get(a, k) + 1)
+var array<int> blk = array.new<int>(11, 0)
+bool candL = done and ready and not locked and gapOK and phase == 1 and armed == 1 and not goLong
+bool candS = done and ready and not locked and gapOK and phase == -1 and armed == -1 and not goShort
+if candL or candS
+    int cd = candL ? 1 : -1
+    if not sessOK
+        f_inc(blk, 0)
+    if not (cd == 1 ? bullRegime : bearRegime)
+        f_inc(blk, 1)
+    if not (cd == 1 ? momUp : momDn)
+        f_inc(blk, 2)
+    if not (cd == 1 ? flowUp : flowDn)
+        f_inc(blk, 3)
+    if not (cd == 1 ? htfUp : htfDn)
+        f_inc(blk, 4)
+    if not (cd == 1 ? macroOkUp : macroOkDn)
+        f_inc(blk, 5)
+    if not (cd == 1 ? riskOkL and tgtOkL : riskOkS and tgtOkS)
+        f_inc(blk, 6)
+    if not (cd == 1 ? regOkUp : regOkDn)
+        f_inc(blk, 7)
+    if (cd == 1 ? scUp : scDn) < minScore
+        f_inc(blk, 8)
+    if not dataOK or not chartOK
+        f_inc(blk, 9)
+    if (cd == 1 ? labFailL : labFailS) != ""
+        f_inc(blk, 10)
+if goLong or goShort
+    signalEpoch := epoch
+    lastSignalDir := phase
+    lastSignalBar := bar_index
+    sigSrc := armSrc
+    armed := 0
+    armExt := na
+
+// ── Plan ─────────────────────────────────────────────────────────────────────
+var int planStart = na
+var float reference = na
+var float stopPrice = na
+var float riskUnit = na
+var bool beOn = false
+var float tp1 = na
+var float tp2 = na
+var float tp3 = na
+var int reached = 0
+var string result = "Sinyal bekleniyor"
+var array<label> tpLabels = array.new<label>()
+var int stTrades = 0
+var int stTp1 = 0
+var int stTp3 = 0
+var float stR = 0.0
+bool stopHit = false
+bool tp1Hit = false
+bool tp2Hit = false
+bool tp3Hit = false
+bool closedNow = false
+float closeR = 0.0
+int closeReached = 0
+
+// Pro muhasebe: net sonuç (maliyet düşülmüş), MAE / MFE, kırılımlar ve aynı girişlerde dört çıkış modeli
+bool entryNext = entryMode == "Sonraki mum açılışı"
+// Yaklaşık gidiş-dönüş maliyet yüzdesi (yalnızca pano / rapor yazısı için)
+float costPct = 2.0 * feePct + spreadBp / 100.0
+bool costOff = feePct == 0.0 and spreadBp == 0.0 and slipTicks == 0 and carryPct == 0.0
+var int planId = 0
+var int planDir = 0
+var int planScore = 0
+var int planSrc = -1
+var int planReg = 4
+var int planTime = na
+var float planMae = 0.0
+var float planMfe = 0.0
+var int stWin = 0
+var float stNet = 0.0
+var float stPos = 0.0
+var float stNeg = 0.0
+var float stEq = 0.0
+var float stPeak = 0.0
+var float stDD = 0.0
+var int stLoss = 0
+var int stLossMax = 0
+var float stMae = 0.0
+var float stMfe = 0.0
+var int stAmbig = 0
+var int stLn = 0
+var float stLR = 0.0
+var int stSn = 0
+var float stSR = 0.0
+var float stCost = 0.0
+// 0 = örneklem içi, 1 = örneklem dışı
+var array<float> isoN = array.new<float>(2, 0.0)
+var array<float> isoR = array.new<float>(2, 0.0)
+var array<float> isoP = array.new<float>(2, 0.0)
+var array<float> isoL = array.new<float>(2, 0.0)
+var array<float> bkN = array.new<float>(6, 0.0)
+var array<float> bkR = array.new<float>(6, 0.0)
+var array<float> suN = array.new<float>(9, 0.0)
+var array<float> suR = array.new<float>(9, 0.0)
+var array<float> rgN = array.new<float>(5, 0.0)
+var array<float> rgR = array.new<float>(5, 0.0)
+// Çıkış modelleri: 0 A tam • 1 B başabaş • 2 C dengeli 33/33/34 • 3 D takip 25/25/50.
+// Dört model aynı girişte birlikte açılır; grafikteki plan seçilen modeldir. Stop taşıma, TP'nin görüldüğü mumun kapanışında yapılır;
+// kapanış yeni stopun ötesindeyse pay o kapanıştan kapatılır (koruma kapanışı).
+int sel = exitModel == "B • Başabaş" ? 1 : exitModel == "C • Dengeli 33/33/34" ? 2 : exitModel == "D • Takip 25/25/50" ? 3 : 0
+var array<float> mF1 = array.from(0.0, 0.0, 0.33, 0.25)
+var array<float> mF2 = array.from(0.0, 0.0, 0.33, 0.25)
+var array<float> mStop = array.new<float>(4, na)
+var array<float> mRem = array.new<float>(4, 0.0)
+var array<float> mReal = array.new<float>(4, 0.0)
+var array<float> mCost = array.new<float>(4, 0.0)
+var array<int> mReach = array.new<int>(4, 0)
+var array<bool> mOpen = array.new<bool>(4, false)
+var array<float> mSum = array.new<float>(4, 0.0)
+var array<int> mN = array.new<int>(4, 0)
+var array<float> mPos = array.new<float>(4, 0.0)
+var array<float> mNeg = array.new<float>(4, 0.0)
+var bool trailOn = false
+var float lastNetR = na
+float selCost = 0.0
+
+f_tpMark(float price, int side, string name) =>
+    if showTpHits and tpSym != ""
+        array.push(tpLabels, label.new(bar_index, price + side * 0.6 * normATR, tpSym, style=label.style_none, textcolor=tpCol, size=lsz, tooltip=name + " geldi • " + str.tostring(price, format.mintick)))
+        if array.size(tpLabels) > 150
+            label.delete(array.shift(tpLabels))
+
+// Bir işlem bacağının maliyeti (R cinsinden): komisyon + yarım spread / kayma + tick kayması, fiyat × pay oranında
+f_cost(float price) =>
+    riskUnit > 0 ? (math.abs(price) * (feePct / 100.0 + spreadBp / 20000.0) + slipTicks * tick) / riskUnit : 0.0
+// Modeli kapatır ve model toplamlarına ekler (diziler fonksiyon içinde değiştirilebilir)
+f_closeModel(int m, float px) =>
+    float rem = array.get(mRem, m)
+    float realM = array.get(mReal, m) + rem * planDir * (px - reference) / riskUnit
+    float costM = array.get(mCost, m) + rem * f_cost(px)
+    array.set(mReal, m, realM)
+    array.set(mCost, m, costM)
+    array.set(mRem, m, 0.0)
+    array.set(mOpen, m, false)
+    float netM = realM - costM
+    array.set(mSum, m, array.get(mSum, m) + netM)
+    array.set(mN, m, array.get(mN, m) + 1)
+    array.set(mPos, m, array.get(mPos, m) + math.max(netM, 0.0))
+    array.set(mNeg, m, array.get(mNeg, m) + math.max(-netM, 0.0))
+    [realM, costM]
+
+// JSON kayıt (alarm): giriş, TP ve çıkış aynı işlem kimliğini taşır
+f_json(string ev, int dir, string why, float rG, float rN) =>
+    '{"v":"3.3","id":"' + syminfo.ticker + "-" + timeframe.period + "-" + str.tostring(planId) + '","event":"' + ev + '","symbol":"' + syminfo.tickerid + '","tf":"' + timeframe.period + '","time":' + str.tostring(time_close) + ',"dir":"' + (dir == 1 ? "LONG" : "SHORT") + '","model":"' + exitModel + '","setup":"' + (planSrc >= 0 ? array.get(srcNames, planSrc) : "-") + '","regime":"' + f_regName(planReg, dir) + '","score":' + str.tostring(planScore) + ',"data":"' + dClass + '","entry":' + str.tostring(reference) + ',"sl":' + str.tostring(stopPrice) + ',"tp1":' + str.tostring(tp1) + ',"tp2":' + str.tostring(tp2) + ',"tp3":' + str.tostring(tp3) + ',"remaining":' + str.tostring(array.get(mRem, sel), "0.00") + ',"reason":"' + why + '","r_gross":' + (na(rG) ? "null" : str.tostring(rG, "0.000")) + ',"r_net":' + (na(rN) ? "null" : str.tostring(rN, "0.000")) + '}'
+
+// Sonraki mum açılışı: giriş sinyalden sonraki mumun açılışıdır; stop ve hedefler aynı R ile bu fiyata taşınır
+if entryNext and planDir != 0 and bar_index == planStart + 1
+    reference := math.round_to_mintick(open)
+    stopPrice := math.round_to_mintick(reference - planDir * riskUnit)
+    tp1 := math.round_to_mintick(reference + planDir * riskUnit)
+    tp2 := math.round_to_mintick(reference + planDir * riskUnit * 2)
+    tp3 := math.round_to_mintick(reference + planDir * riskUnit * 3)
+    for m = 0 to 3
+        if array.get(mOpen, m)
+            array.set(mStop, m, stopPrice)
+            array.set(mCost, m, f_cost(reference))
+
+// Plan motoru: SL önce kontrol edilir (aynı mumda SL ve TP varsa SL sayılır, belirsiz mum sayılır).
+// Fiyat boşluğunda (açılış stopun ötesinde) stop açılış fiyatından gerçekleşmiş sayılır.
+bool anyOpen = array.get(mOpen, 0) or array.get(mOpen, 1) or array.get(mOpen, 2) or array.get(mOpen, 3)
+if done and anyOpen and bar_index > planStart
+    float farP = planDir == 1 ? high : low
+    float advP = planDir == 1 ? low : high
+    if planSide != 0
+        planMae := math.max(planMae, planDir * (reference - advP) / riskUnit)
+        planMfe := math.max(planMfe, planDir * (farP - reference) / riskUnit)
+    bool timeUp = bar_index - planStart >= planBars
+    bool sessEnd = sessExit and dayMode and sessMode != "Kapalı" and not sessOK
+    bool globalExit = timeUp or phaseChanged or sessEnd
+    string gWhy = timeUp ? "Süre doldu" : phaseChanged ? "Yön değişti" : "Seans bitti"
+    float days = math.max(0, time_close - nz(time_close[1], time)) / 86400000.0
+    for m = 0 to 3
+        if array.get(mOpen, m)
+            float rem = array.get(mRem, m)
+            float stp = array.get(mStop, m)
+            int rc = array.get(mReach, m)
+            float realM = array.get(mReal, m)
+            array.set(mCost, m, array.get(mCost, m) + rem * reference * carryPct / 100.0 * days / riskUnit)
+            bool closeM = false
+            bool stopM = false
+            float pxM = na
+            string whyM = ""
+            if planDir * (advP - stp) <= 0
+                float nextT = rc == 0 ? tp1 : rc == 1 ? tp2 : tp3
+                if m == sel and planDir * (farP - nextT) >= 0
+                    stAmbig += 1
+                pxM := planDir * (open - stp) < 0 ? open : stp
+                closeM := true
+                stopM := true
+                whyM := rc == 0 ? "Stop oldu" : stp == reference ? "TP" + str.tostring(rc) + " sonrası başabaş" : planDir * (stp - reference) > 0 ? "TP" + str.tostring(rc) + " sonrası takip stopu" : "TP" + str.tostring(rc) + " sonra stop"
+            else
+                bool hit1 = rc < 1 and planDir * (farP - tp1) >= 0
+                bool hit2 = rc < 2 and planDir * (farP - tp2) >= 0
+                bool hit3 = rc < 3 and planDir * (farP - tp3) >= 0
+                if hit1
+                    realM += array.get(mF1, m)
+                    array.set(mCost, m, array.get(mCost, m) + array.get(mF1, m) * f_cost(tp1))
+                    rem -= array.get(mF1, m)
+                    rc := 1
+                if hit2
+                    realM += 2.0 * array.get(mF2, m)
+                    array.set(mCost, m, array.get(mCost, m) + array.get(mF2, m) * f_cost(tp2))
+                    rem -= array.get(mF2, m)
+                    rc := 2
+                if m == sel
+                    tp1Hit := hit1
+                    tp2Hit := hit2
+                    tp3Hit := hit3
+                    if hit1
+                        f_tpMark(tp1, planDir, "TP1")
+                    if hit2
+                        f_tpMark(tp2, planDir, "TP2")
+                    if hit3
+                        f_tpMark(tp3, planDir, "TP3")
+                if hit3
+                    rc := 3
+                    pxM := tp3
+                    closeM := true
+                    whyM := "TP3 tamamlandı"
+                else if globalExit
+                    pxM := close
+                    closeM := true
+                    whyM := gWhy + (rc > 0 ? " (TP" + str.tostring(rc) + " sonrası)" : "")
+                else if rc >= 1 and (m != 0 or moveBE)
+                    float ns = planDir == 1 ? math.max(stp, reference) : math.min(stp, reference)
+                    if m == 3
+                        float cand = math.round_to_mintick(close - planDir * trailK * atr)
+                        float floorS = rc >= 2 ? tp1 : reference
+                        ns := planDir == 1 ? math.max(ns, cand, floorS) : math.min(ns, cand, floorS)
+                    if planDir * (close - ns) <= 0
+                        pxM := close
+                        closeM := true
+                        whyM := "Koruma kapanışı (TP" + str.tostring(rc) + " sonrası)"
+                    else
+                        stp := ns
+            array.set(mReal, m, realM)
+            array.set(mRem, m, rem)
+            array.set(mReach, m, rc)
+            array.set(mStop, m, stp)
+            if m == sel
+                reached := rc
+                stopPrice := stp
+                beOn := planDir * (stp - reference) >= 0 and rc >= 1
+                trailOn := planDir * (stp - reference) > 0
+            if closeM
+                [rG, cM] = f_closeModel(m, pxM)
+                if m == sel
+                    closedNow := true
+                    stopHit := stopM
+                    closeReached := rc
+                    closeR := rG
+                    selCost := cM
+                    result := whyM
+                    planSide := 0
+if closedNow
+    stTrades += 1
+    stTp1 += closeReached >= 1 ? 1 : 0
+    stTp3 += closeReached >= 3 ? 1 : 0
+    stR += closeR
+    float netR = closeR - selCost
+    lastNetR := netR
+    stCost += selCost
+    stNet += netR
+    stWin += netR > 0 ? 1 : 0
+    stPos += math.max(netR, 0.0)
+    stNeg += math.max(-netR, 0.0)
+    stEq += netR
+    stPeak := math.max(stPeak, stEq)
+    stDD := math.max(stDD, stPeak - stEq)
+    stLoss := netR < 0 ? stLoss + 1 : 0
+    stLossMax := math.max(stLossMax, stLoss)
+    // Risk kalkanı sayaçları (sinyal laboratuvarı)
+    labStreak := netR < 0 ? labStreak + 1 : 0
+    labDayLoss += netR < 0 ? 1 : 0
+    if streakMax > 0 and labStreak >= streakMax
+        labPauseEnd := bar_index + pauseBars
+        labStreak := 0
+    stMae += planMae
+    stMfe += planMfe
+    if planDir == 1
+        stLn += 1
+        stLR += netR
+    else
+        stSn += 1
+        stSR += netR
+    int io = planTime >= oosFrom ? 1 : 0
+    array.set(isoN, io, array.get(isoN, io) + 1)
+    array.set(isoR, io, array.get(isoR, io) + netR)
+    array.set(isoP, io, array.get(isoP, io) + math.max(netR, 0.0))
+    array.set(isoL, io, array.get(isoL, io) + math.max(-netR, 0.0))
+    int bk = planScore < 50 ? 0 : planScore < 60 ? 1 : planScore < 70 ? 2 : planScore < 80 ? 3 : planScore < 90 ? 4 : 5
+    array.set(bkN, bk, array.get(bkN, bk) + 1)
+    array.set(bkR, bk, array.get(bkR, bk) + netR)
+    if planSrc >= 0
+        array.set(suN, planSrc, array.get(suN, planSrc) + 1)
+        array.set(suR, planSrc, array.get(suR, planSrc) + netR)
+    array.set(rgN, planReg, array.get(rgN, planReg) + 1)
+    array.set(rgR, planReg, array.get(rgR, planReg) + netR)
+if goLong or goShort
+    // Seçilen model kapanmış ama karşılaştırma modelleri hâlâ açıksa bu kapanıştan kapatılır
+    if planDir != 0
+        for m = 0 to 3
+            if array.get(mOpen, m)
+                [fG, fC] = f_closeModel(m, close)
+    planSide := goLong ? 1 : -1
+    planStart := bar_index
+    reference := math.round_to_mintick(close)
+    float unit = math.max(tick, math.round_to_mintick(goLong ? unitL : unitS))
+    riskUnit := unit
+    stopPrice := math.round_to_mintick(reference - planSide * unit)
+    tp1 := math.round_to_mintick(reference + planSide * unit)
+    tp2 := math.round_to_mintick(reference + planSide * unit * 2)
+    tp3 := math.round_to_mintick(reference + planSide * unit * 3)
+    reached := 0
+    beOn := false
+    trailOn := false
+    planId += 1
+    planDir := planSide
+    planScore := goLong ? scUp : scDn
+    planSrc := sigSrc
+    planReg := regime
+    planTime := time
+    planMae := 0.0
+    planMfe := 0.0
+    for m = 0 to 3
+        array.set(mStop, m, stopPrice)
+        array.set(mRem, m, 1.0)
+        array.set(mReal, m, 0.0)
+        array.set(mCost, m, f_cost(reference))
+        array.set(mReach, m, 0)
+        array.set(mOpen, m, true)
+
+// ── Mum renkleri (hesap) ─────────────────────────────────────────────────────
+float hh = ta.highest(high, heatLen)
+float ll = ta.lowest(low, heatLen)
+float norm = hh > ll ? (close - ll) / (hh - ll) : 0.5
+float normPct = norm * 100.0
+float tNorm = (normPct - 50.0) / 50.0
+float boostPct = 50.0 + 50.0 * math.sign(tNorm) * math.pow(math.abs(tNorm), 1.0 / contrast)
+color heatColor = boostPct < 50 ? color.from_gradient(boostPct, 0, 50, heatCold, heatMid) : color.from_gradient(boostPct, 50, 100, heatMid, heatHot)
+
+bool conflict = macroE != "Kapalı" and phase != 0 and macroSide != 0 and phase != macroSide
+float heatBoost = 60.0 * math.pow(math.min(1.0, heat / 60.0), 1.0 / contrast)
+color trTone = phase == 1 ? color.from_gradient(heatBoost, 0.0, 60.0, trBullCold, trBullHot) : phase == -1 ? color.from_gradient(heatBoost, 0.0, 60.0, trBearCold, trBearHot) : trNeutral
+color trendColor = conflict ? color.from_gradient(55.0, 0.0, 100.0, trTone, trNeutral) : trTone
+
+f_netScore(array<float> a) =>
+    int n = array.size(a)
+    float total = 0.0
+    // Her çift bir kez karşılaştırılır (66 çift); sonuç eski 132 karşılaştırmalı döngüyle aynıdır
+    for i = 0 to n - 2
+        float cur = array.get(a, i)
+        for j = i + 1 to n - 1
+            float oth = array.get(a, j)
+            total += cur > oth ? 2.0 : cur < oth ? -2.0 : 0.0
+    float avgS = total / n
+    ((avgS + (n - 1)) / ((n - 1) * 2.0) - 0.5) * 200.0
+array<float> cluster = array.from(close, ta.ema(close, 3), ta.ema(close, 6), ta.ema(close, 9), ta.ema(close, 12), ta.ema(close, 15), ta.ema(close, 18), ta.ema(close, 21), ta.ema(close, 24), ta.ema(close, 27), ta.ema(close, 30), ta.ema(close, 33))
+float compScore = f_netScore(cluster)
+color compColor = compScore > 0 ? color.from_gradient(compScore, 0, 50 / contrast, cpTrans, cpBull) : color.from_gradient(compScore, -50 / contrast, 0, cpBear, cpTrans)
+
+color candleBase = candleMode == "Isı haritası" ? heatColor : candleMode == "Trend ısısı" ? trendColor : compColor
+color candleTone = color.new(candleBase, candleTransp)
+bool paint = candleMode != "Kapalı"
+
+// ── Isı seviyeleri (tepe / dip) ─────────────────────────────────────────────
+var int countUp = 0
+var float upper = na
+var int countDn = 0
+var float lower = na
+var int upperIndx = 0
+var float upperHeat = 0.0
+var int lowerIndx = 0
+var float lowerHeat = 0.0
+if hh == high
+    upper := hh
+countUp := upper != upper[1] ? 0 : countUp + 1
+if ll == low
+    lower := ll
+countDn := lower != lower[1] ? 0 : countDn + 1
+// Etiket, tepe/dip mumunun KENDİ ısı değerini yazar (bir sonraki mumun değil)
+if hh[1] == high[1] and high < hh
+    upperIndx := bar_index[1]
+    upperHeat := normPct[1]
+if ll[1] == low[1] and low > ll
+    lowerIndx := bar_index[1]
+    lowerHeat := normPct[1]
+var array<label> heatLabels = array.new<label>()
+if showHeatLvls and countUp == heatDelay
+    array.push(heatLabels, label.new(upperIndx, upper + heatLblOff * normATR, str.tostring(upperHeat, "0.00") + "%", style=label.style_label_down, color=color(na), textcolor=heatHot, size=size.normal, tooltip="Tepe ısısı • tepe " + str.tostring(heatDelay) + " mum aşılmayınca geriye dönük yazıldı; bilgi bu kadar mum sonra kesinleşir."))
+if showHeatLvls and countDn == heatDelay
+    array.push(heatLabels, label.new(lowerIndx, lower - heatLblOff * normATR, str.tostring(lowerHeat, "0.00") + "%", style=label.style_label_up, color=color(na), textcolor=heatCold == #000000 and darkBG ? #9598A1 : heatCold, size=size.normal, tooltip="Dip ısısı • dip " + str.tostring(heatDelay) + " mum aşılmayınca geriye dönük yazıldı; bilgi bu kadar mum sonra kesinleşir."))
+if array.size(heatLabels) > 80
+    label.delete(array.shift(heatLabels))
+plot(showHeatLvls and upper == upper[1] ? upper : na, "Tepe ısı seviyesi", color=color.from_gradient(countUp, 0, 100, heatHot, color.new(heatHot, 100)), style=plot.style_linebr, linestyle=plot.linestyle_dotted)
+plot(showHeatLvls and lower == lower[1] ? lower : na, "Dip ısı seviyesi", color=color.from_gradient(countDn, 0, 100, heatCold, color.new(heatCold, 100)), style=plot.style_linebr, linestyle=plot.linestyle_dotted)
+
+// ── Hacim balonları (mumların altında çizilir) ──────────────────────────────
+// Eşik, ÖNCEKİ mumların ortalamasıyla hesaplanır: patlayan mumun kendi hacmi ortalamayı şişirmez.
+float volSma = ta.sma(nz(volume), bubLen)[1]
+float upVolSum = math.sum(close > close[1] ? nz(volume) : 0.0, bubLen)
+float dnVolSum = math.sum(close < close[1] ? nz(volume) : 0.0, bubLen)
+bool buyBase = showBubbles and done and upVolSum == 0 and volSma > 0
+bool sellBase = showBubbles and done and dnVolSum == 0 and volSma > 0
+bool v1 = volume > volSma * 2.00
+bool v2 = volume > volSma * 1.75
+bool v3 = volume > volSma * 1.50
+bool v4 = volume > volSma * 1.25
+bool v5 = volume > volSma * 1.00
+bool ring = bubStyle == "Halkalı (orijinal)"
+int bTier = v1 and bubHuge ? 1 : v2 and bubLarge ? 2 : v3 and bubNormal ? 3 : v4 and bubSmall ? 4 : v5 and bubTiny ? 5 : 0
+bool t1 = ring ? v1 and bubHuge : bTier == 1
+bool t2 = ring ? v2 and bubLarge : bTier == 2
+bool t3 = ring ? v3 and bubNormal : bTier == 3
+bool t4 = ring ? v4 and bubSmall : bTier == 4
+bool t5 = ring ? v5 and bubTiny : bTier == 5
+color bBuy = color.new(bubBuy, bubTransp)
+color bSell = color.new(bubSell, bubTransp)
+// Delta onaylı sınıflar (isteğe bağlı). Klasik modda v2.7 ile aynı.
+bool dMode = bubMode == "Delta onaylı (4 sınıf)"
+float cPos = high > low ? (close - low) / (high - low) : 0.5
+bool absSell = buyBase and barDPct <= -bubDeltaMin and cPos >= 0.5
+bool absBuy = sellBase and barDPct >= bubDeltaMin and cPos <= 0.5
+bool contUp = showBubbles and done and volSma > 0 and v3 and barDPct >= bubDeltaMin and cPos >= 0.75 and not absBuy
+bool contDn = showBubbles and done and volSma > 0 and v3 and barDPct <= -bubDeltaMin and cPos <= 0.25 and not absSell
+bool grpA = dMode ? (absSell or contUp) : buyBase
+bool grpB = dMode ? (absBuy or contDn) : sellBase
+color colA = dMode and not absSell ? color.new(bubUpC, bubTransp) : bBuy
+color colB = dMode and not absBuy ? color.new(bubDnC, bubTransp) : bSell
+plotshape(grpA and t1 ? close : na, "Alıcı dev", shape.circle, location.absolute, colA, size=size.huge)
+plotshape(grpA and t2 ? close : na, "Alıcı büyük", shape.circle, location.absolute, colA, size=size.large)
+plotshape(grpA and t3 ? close : na, "Alıcı orta", shape.circle, location.absolute, colA, size=size.normal)
+plotshape(grpA and t4 ? close : na, "Alıcı küçük", shape.circle, location.absolute, colA, size=size.small)
+plotshape(grpA and t5 ? close : na, "Alıcı minik", shape.circle, location.absolute, colA, size=size.tiny)
+plotshape(grpB and t1 ? close : na, "Satıcı dev", shape.circle, location.absolute, colB, size=size.huge)
+plotshape(grpB and t2 ? close : na, "Satıcı büyük", shape.circle, location.absolute, colB, size=size.large)
+plotshape(grpB and t3 ? close : na, "Satıcı orta", shape.circle, location.absolute, colB, size=size.normal)
+plotshape(grpB and t4 ? close : na, "Satıcı küçük", shape.circle, location.absolute, colB, size=size.small)
+plotshape(grpB and t5 ? close : na, "Satıcı minik", shape.circle, location.absolute, colB, size=size.tiny)
+var float lastBuyLvl = na
+var int lastBuyTime = na
+var float lastSellLvl = na
+var int lastSellTime = na
+if buyBase and v4
+    lastBuyLvl := close
+    lastBuyTime := time
+if sellBase and v4
+    lastSellLvl := close
+    lastSellTime := time
+
+// ── Isı mumları (balonların ÜSTÜNDE çizilir) ───────────────────────────────
+barcolor(paint ? candleTone : na, title="Mum rengi")
+plotcandle(paint ? open : na, high, low, close, title="Isı mumları", color=candleTone, wickcolor=candleTone, bordercolor=candleTone)
+
+// Hacimli mumlar: gövdenin üstüne kalın çizgi
+var array<line> volLines = array.new<line>()
+if showVolCandles and paint and done and relV >= volThick and math.abs(close - open) > 0
+    int w = relV >= volThick * 2.0 ? volWidth + 2 : relV >= volThick * 1.4 ? volWidth + 1 : volWidth
+    array.push(volLines, line.new(bar_index, open, bar_index, close, color=candleTone, width=w))
+    if array.size(volLines) > 380
+        line.delete(array.shift(volLines))
+
+// ── Trend çizgisi ───────────────────────────────────────────────────────────
+color trailTone = phase == 1 ? trailBull : trailBear
+plot(showTrail and phase != 0 ? mid : na, "Trend çizgisi", color=trailTone, linewidth=2, style=plot.style_linebr)
+
+// ── LONG / SHORT simgeleri ─────────────────────────────────────────────────
+int sigDir = goLong ? 1 : goShort ? -1 : 0
+int sigScore = sigDir == 1 ? scUp : sigDir == -1 ? scDn : na
+bool isCounter = sigDir != 0 and macroSide == -sigDir
+bool isStrong = sigDir != 0 and not isCounter and sigScore >= strongMin
+var bool lastStrong = false
+var bool lastCounter = false
+if sigDir != 0
+    lastStrong := isStrong
+    lastCounter := isCounter
+var array<label> sigLabels = array.new<label>()
+string voteTxt = (valid1 ? tf1 + (h1 == 1 ? " ▲" : h1 == -1 ? " ▼" : " •") : "") + (valid2 ? "  " + tf2 + (h2 == 1 ? " ▲" : h2 == -1 ? " ▼" : " •") : "") + (valid3 ? "  " + tf3 + (h3 == 1 ? " ▲" : h3 == -1 ? " ▼" : " •") : "")
+string sigExtra = "\nKurulum: " + (sigSrc >= 0 ? array.get(srcNames, sigSrc) : "—") + "\nRejim: " + regName + "\nÜst periyot: " + (voters == 0 ? "yok" : voteTxt) + "\nDelta verisi: " + dClass + (scoreModel == "Klasik (v2.7)" ? "" : " • skor modeli: normalize") + (entryNext ? "\nGiriş, sonraki mumun açılışında kesinleşir." : "")
+if sigDir != 0 and showSignals
+    string tip = (sigDir == 1 ? "LONG" : "SHORT") + " • kalite " + str.tostring(sigScore) + "/100" + (isStrong ? " • güçlü" : "") + (isCounter ? " • makroya karşı" : "") + "\nGiriş " + str.tostring(reference, format.mintick) + "\nSL " + str.tostring(stopPrice, format.mintick) + " (" + str.tostring(riskUnit / atr, "0.0") + " ATR)" + "\nTP1 " + str.tostring(tp1, format.mintick) + " • TP2 " + str.tostring(tp2, format.mintick) + " • TP3 " + str.tostring(tp3, format.mintick) + sigExtra
+    array.push(sigLabels, label.new(bar_index, sigDir == 1 ? low - 1.3 * normATR : high + 1.3 * normATR, sigDir == 1 ? longSym : shortSym, style=label.style_none, textcolor=sigDir == 1 ? longCol : shortCol, size=lsz, tooltip=tip))
+    if array.size(sigLabels) > sigKeep
+        label.delete(array.shift(sigLabels))
+
+
+// Bu dönemin profili: mum mum biriken ızgaradan okunur (son mumda yeniden döngü yok).
+// "Birleştir" seçiliyse ve dönemde htfMin'den az mum varsa önceki dönemin kutularıyla ortak ızgarada birleştirilir.
+array<float> profVol = histV
+array<float> profBuy = histB
+float profMn = basePx
+float profStep = dxPx
+int candStart = array.size(pStart) > 0 ? array.last(pStart) : na
+float profOpen = array.size(pOpen) > 0 ? array.last(pOpen) : na
+float candHi = runHi
+float candLo = runLo
+bool merged = profScope == "Az mumda önceki dönemle birleştir" and fpAll < htfMin and pvAllS > 0 and not na(oldBase) and not na(pvHiS)
+if showHtf and barstate.islast and merged
+    profMn := math.min(runLo, pvLoS)
+    profStep := math.max(dxPx, (math.max(runHi, pvHiS) - profMn) / NB)
+    profVol := array.new<float>(NB, 0.0)
+    profBuy := array.new<float>(NB, 0.0)
+    f_rebin(oldV, oldB, oldBase, oldDx, profVol, profBuy, profMn, profStep)
+    f_rebin(histV, histB, basePx, dxPx, profVol, profBuy, profMn, profStep)
+bool profOK = showHtf and not na(candStart) and array.max(profVol) > 0
+int fpNShow = fpN + (merged ? pvFpNS : 0)
+int fpAllShow = fpAll + (merged ? pvAllS : 0)
+
+// Dönem kapanışına kalan süre (canlı)
+f_dur(int ms) =>
+    int m = int(ms / 60000)
+    int d = int(m / 1440)
+    int h = int((m % 1440) / 60)
+    int mm = m % 60
+    d > 0 ? str.tostring(d) + "g " + str.tostring(h) + "s" : h > 0 ? str.tostring(h) + "s " + str.tostring(mm) + "dk" : str.tostring(mm) + "dk"
+
+int htfClose = time_close(htf)
+string htfLeft = not na(htfClose) and htfClose > timenow ? f_dur(htfClose - timenow) : ""
+string htfTitle = htf == "D" ? "Günlük" : htf == "W" ? "Haftalık" : "Aylık"
+
+// ── Önceki dönem seviyeleri: dönem kapanışında sabitlenen değerler ──────────
+float pvPoc = showHtf and showPrevLv ? pvPocS : na
+float pvVah = showHtf and showPrevLv ? pvVahS : na
+float pvVal = showHtf and showPrevLv ? pvValS : na
+float pvHi = showHtf and showPrevLv ? pvHiS : na
+float pvLo = showHtf and showPrevLv ? pvLoS : na
+float pvVw = showHtf and showPrevVwap ? pvVwS : na
+
+// ── Son mum çizimleri ───────────────────────────────────────────────────────
+var array<line> drawLines = array.new<line>()
+var array<label> drawLabels = array.new<label>()
+var array<box> drawBoxes = array.new<box>()
+var array<linefill> drawFills = array.new<linefill>()
+
+f_level(int x0, float price, color c, string styleId, int w, string tag, bool iconOnly) =>
+    // Profil açıkken yazı sağ kenarı profilin hemen soluna sabitlenir: yazı genişliği piksel
+    // cinsinden sabit olduğu için uzaklaştırınca sola doğru büyür, profilin üstüne taşmaz.
+    int xr = showHtf ? bar_index + math.max(12, htfOffset - 1) : bar_index + 12
+    line ln = line.new(x0, price, xr, price, color=c, style=styleId, width=w)
+    array.push(drawLines, ln)
+    if iconOnly
+        array.push(drawLabels, label.new(bar_index + 14, price, tag, style=label.style_none, textcolor=c, size=lsz, tooltip="Giriş " + str.tostring(price, format.mintick)))
+    else
+        array.push(drawLabels, label.new(xr, price, tag + "  ▸  " + str.tostring(price, format.mintick), style=showHtf ? label.style_label_right : label.style_label_left, color=color.new(c, 85), textcolor=c, size=size.small))
+    ln
+
+// Seviye çizgisi; yazısı sonra birlikte çizilir (birbirine yakın seviyelerin yazıları birleştirilir)
+f_hLevel(int x1, int x2, float y, color c, string st, string tag, array<float> ps, array<string> ts, array<color> cs) =>
+    array.push(drawLines, line.new(x1, y, x2, y, color=c, style=st))
+    array.push(ps, y)
+    array.push(ts, tag + "  " + str.tostring(y, format.mintick))
+    array.push(cs, c)
+
+if barstate.islast
+    while array.size(drawFills) > 0
+        linefill.delete(array.pop(drawFills))
+    while array.size(drawLines) > 0
+        line.delete(array.pop(drawLines))
+    while array.size(drawLabels) > 0
+        label.delete(array.pop(drawLabels))
+    while array.size(drawBoxes) > 0
+        box.delete(array.pop(drawBoxes))
+
+    if showBubbles and bubLines
+        if not na(lastBuyLvl)
+            array.push(drawLines, line.new(lastBuyTime, lastBuyLvl, time, lastBuyLvl, xloc=xloc.bar_time, color=color.new(bubBuy, 30), style=line.style_dotted))
+        if not na(lastSellLvl)
+            array.push(drawLines, line.new(lastSellTime, lastSellLvl, time, lastSellLvl, xloc=xloc.bar_time, color=color.new(bubSell, 30), style=line.style_dotted))
+
+    if showPlan and planSide != 0
+        int x0 = math.max(planStart, bar_index - 60)
+        line eLine = f_level(x0, reference, entryCol, line.style_dotted, 1, entrySym, true)
+        line sLine = f_level(x0, stopPrice, slCol, line.style_solid, 2, trailOn ? "✘ SL (takip)" : beOn ? "✘ SL (başabaş)" : "✘ SL", false)
+        f_level(x0, tp1, color.new(tpCol, reached >= 1 ? 45 : 0), line.style_dashed, 1, (reached >= 1 ? tpSym + " " : "") + "TP1", false)
+        f_level(x0, tp2, color.new(tpCol, reached >= 2 ? 45 : 0), line.style_dashed, 1, (reached >= 2 ? tpSym + " " : "") + "TP2", false)
+        line t3Line = f_level(x0, tp3, tpCol, line.style_dashed, 1, "TP3", false)
+        if not beOn
+            array.push(drawFills, linefill.new(eLine, sLine, color.new(slCol, planFill)))
+        array.push(drawFills, linefill.new(eLine, t3Line, color.new(tpCol, planFill)))
+
+    if showHtf and not na(candHi) and not na(profOpen)
+        float Op = profOpen
+        float Cl = close
+        color barCol = Cl >= Op ? htfBull : htfBear
+        // Klasik yerleşim: [kapanmış mumlar (isteğe bağlı)] [← profil] [canlı mum] [seviye yazıları]
+        int nShow = math.min(htfCount - 1, array.size(cO))
+        int xBase = bar_index + htfOffset + nShow * 6
+        int indx = xBase + profWidth
+        int xLive = indx + 5
+        int xEnd = xLive
+        string cName = htf == "D" ? "Bugün" : htf == "W" ? "Bu hafta" : "Bu ay"
+        string pName = htf == "D" ? "Dün" : htf == "W" ? "Geçen hafta" : "Geçen ay"
+        string oName = htf == "D" ? "Günlük açılış" : htf == "W" ? "Haftalık açılış" : "Aylık açılış"
+
+        // Kapanmış önceki dönem mumları (varsayılan kapalı)
+        if nShow > 0
+            for j = 1 to nShow
+                int ix = array.size(cO) - j
+                float o2 = array.get(cO, ix)
+                float hi2 = array.get(cH, ix)
+                float lo2 = array.get(cL, ix)
+                float c2 = array.get(cC, ix)
+                color k2 = c2 >= o2 ? htfBull : htfBear
+                int x2 = xBase - 3 - (j - 1) * 6
+                array.push(drawLines, line.new(x2, hi2, x2, lo2, color=color.new(k2, 40)))
+                array.push(drawLines, line.new(x2, c2, x2, o2, color=color.new(k2, 40), width=pastW))
+                float chg2 = o2 != 0 ? 100.0 * (c2 - o2) / o2 : 0.0
+                array.push(drawLabels, label.new(x2, lo2, (chg2 >= 0 ? "+" : "") + str.tostring(chg2, "0.0") + "%", style=label.style_label_up, color=color(na), textcolor=color.new(k2, 30), size=size.tiny, tooltip="Açılış " + str.tostring(o2, format.mintick) + "\nYüksek " + str.tostring(hi2, format.mintick) + "\nDüşük " + str.tostring(lo2, format.mintick) + "\nKapanış " + str.tostring(c2, format.mintick)))
+
+        // Profil: eskisi gibi mumun soluna doğru büyür
+        int devPocI = na
+        int devLo = na
+        int devHi = na
+        if profOK
+            [pI, vLo, vHi] = f_va(profVol, vaPct)
+            devPocI := pI
+            devLo := vLo
+            devHi := vHi
+            float vMax = array.max(profVol)
+            int bins = array.size(profVol)
+            float dMax = 0.0
+            for i = 0 to bins - 1
+                dMax := math.max(dMax, math.abs(2 * array.get(profBuy, i) - array.get(profVol, i)))
+            for i = 0 to bins - 1
+                float bot = profMn + profStep * i
+                float top = bot + profStep
+                float vi = array.get(profVol, i)
+                float bi = array.get(profBuy, i)
+                if profMode == "Delta"
+                    float di = 2 * bi - vi
+                    int w = dMax > 0 ? int(math.round(math.abs(di) / dMax * profWidth)) : 0
+                    if w > 0
+                        color dc = di >= 0 ? htfBull : htfBear
+                        array.push(drawBoxes, box.new(indx - w, top, indx, bot, border_color=chartBG, border_width=1, bgcolor=color.from_gradient(w, 0, profWidth, color.new(dc, profTransp), dc)))
+                else
+                    int w = int(math.round(vi / vMax * profWidth))
+                    if w > 0
+                        if profMode == "Toplam"
+                            color bc = color.from_gradient(w, 0, profWidth, color.new(barCol, profTransp), barCol)
+                            array.push(drawBoxes, box.new(indx - w, top, indx, bot, border_color=chartBG, border_width=1, bgcolor=bc))
+                        else
+                            // Satış payı mumun yanında, alış payı dışta
+                            int ws = vi > 0 ? int(math.round(w * (vi - bi) / vi)) : 0
+                            if ws > 0
+                                array.push(drawBoxes, box.new(indx - ws, top, indx, bot, border_color=chartBG, border_width=1, bgcolor=color.from_gradient(w, 0, profWidth, color.new(htfBear, profTransp), htfBear)))
+                            if w - ws > 0
+                                array.push(drawBoxes, box.new(indx - w, top, indx - ws, bot, border_color=chartBG, border_width=1, bgcolor=color.from_gradient(w, 0, profWidth, color.new(htfBull, profTransp), htfBull)))
+
+        // Canlı (oluşan) mum: klasik görünüm
+        array.push(drawLines, line.new(xLive, candHi, xLive, candLo, color=barCol, width=wickW))
+        array.push(drawLines, line.new(xLive, Cl, xLive, Op, color=barCol, width=candW))
+        float chgL = Op != 0 ? 100.0 * (Cl - Op) / Op : 0.0
+        string srcTxt = fpNShow > 0 ? "Profil verisi: gerçek footprint (" + str.tostring(fpNShow) + " / " + str.tostring(fpAllShow) + " mum)" + (fpNShow < fpAllShow ? ", kalan mumlarda tahmin" : "") + (merged ? " • önceki dönemle birleşik" : "") : fpUse ? "Profil verisi: footprint yok, mum içi veri / tahmin" : "Profil verisi: mum içi veri / tahmin"
+        if showInfo
+            array.push(drawLabels, label.new(xLive, candHi, (chgL >= 0 ? "+" : "") + str.tostring(chgL, "0.0") + "%" + (htfLeft != "" ? "  " + tSym + htfLeft : ""), style=label.style_label_down, color=color(na), textcolor=color.new(barCol, 10), size=infoSize, tooltip=htfTitle + " mum • açılışa göre değişim • kapanışa kalan süre\n" + srcTxt))
+        // Ortalama aralığa göre beklenen uzantı (isteğe bağlı)
+        if drawAvgRng and avgRng > 0
+            float upT = candLo + avgRng
+            float dnT = candHi - avgRng
+            if upT > candHi
+                array.push(drawLines, line.new(xLive, candHi, xLive, upT, color=color.new(ink, 60), style=line.style_dotted))
+            if dnT < candLo
+                array.push(drawLines, line.new(xLive, candLo, xLive, dnT, color=color.new(ink, 60), style=line.style_dotted))
+
+        if htfLevels
+            array.push(drawLabels, label.new(xLive, candLo, "Düşük: " + str.tostring(candLo, format.mintick), style=label.style_label_up, color=color(na), textcolor=ink, size=size.small))
+            array.push(drawLines, line.new(candStart, candHi, xLive, candHi, color=barCol, style=f_lst(hlSt)))
+            array.push(drawLines, line.new(candStart, candLo, xLive, candLo, color=barCol, style=f_lst(hlSt)))
+            array.push(drawLines, line.new(candStart, Cl, xLive, Cl, color=color.new(barCol, 40), style=f_lst(clSt)))
+
+        // Seviyeler: çizgi dönem başından profile, yazı en sağa; yakın seviyelerin yazıları birleştirilir
+        array<float> lvP = array.new<float>()
+        array<string> lvT = array.new<string>()
+        array<color> lvC = array.new<color>()
+        if showOpenLn
+            f_hLevel(candStart, xEnd, profOpen, openCustom ? openColIn : ink, f_lst(openSt), oName, lvP, lvT, lvC)
+            line.set_width(array.last(drawLines), openW)
+        if showDevLv and not na(devPocI)
+            f_hLevel(candStart, xEnd, profMn + profStep * (devPocI + 0.5), devCol, line.style_solid, cName + " POC", lvP, lvT, lvC)
+            f_hLevel(candStart, xEnd, profMn + profStep * (devHi + 1), color.new(devCol, 30), line.style_dashed, cName + " VAH", lvP, lvT, lvC)
+            f_hLevel(candStart, xEnd, profMn + profStep * devLo, color.new(devCol, 30), line.style_dashed, cName + " VAL", lvP, lvT, lvC)
+        if showVwapH and not na(htfVwap)
+            f_hLevel(bar_index, xEnd, htfVwap, vwapCol, line.style_solid, cName + " VWAP", lvP, lvT, lvC)
+        if drawAvgRng and avgRng > 0
+            if candLo + avgRng > candHi
+                f_hLevel(bar_index, xEnd, candLo + avgRng, color.new(ink, 40), line.style_dotted, rngName + " üst hedef", lvP, lvT, lvC)
+            if candHi - avgRng < candLo
+                f_hLevel(bar_index, xEnd, candHi - avgRng, color.new(ink, 40), line.style_dotted, rngName + " alt hedef", lvP, lvT, lvC)
+        if showPrevLv and not na(pvPoc)
+            f_hLevel(candStart, xEnd, pvPoc, prevCol, line.style_solid, pName + " POC" + (virgin ? " (dokunulmadı)" : ""), lvP, lvT, lvC)
+            f_hLevel(candStart, xEnd, pvVah, color.new(prevCol, 25), line.style_dashed, pName + " VAH", lvP, lvT, lvC)
+            f_hLevel(candStart, xEnd, pvVal, color.new(prevCol, 25), line.style_dashed, pName + " VAL", lvP, lvT, lvC)
+            f_hLevel(candStart, xEnd, pvHi, color.new(prevCol, 50), line.style_dotted, pName + " yüksek", lvP, lvT, lvC)
+            f_hLevel(candStart, xEnd, pvLo, color.new(prevCol, 50), line.style_dotted, pName + " düşük", lvP, lvT, lvC)
+        if not na(pvVw)
+            f_hLevel(candStart, xEnd, pvVw, color.new(vwapCol, 30), line.style_dashed, pName + " VWAP", lvP, lvT, lvC)
+        int nL = array.size(lvP)
+        if nL > 0
+            array<int> ord = array.sort_indices(lvP, order.descending)
+            float gapL = math.max(nz(atr, 0.0) * 0.6, nz(visRng, 0.0) * 0.03)
+            string grpTxt = ""
+            float grpTop = na
+            float grpBot = na
+            color grpCol = color(na)
+            for j = 0 to nL - 1
+                int ix = array.get(ord, j)
+                float y = array.get(lvP, ix)
+                if grpTxt != "" and grpBot - y < gapL
+                    grpTxt := grpTxt + "\n" + array.get(lvT, ix)
+                    grpBot := y
+                else
+                    if grpTxt != ""
+                        array.push(drawLabels, label.new(xEnd, (grpTop + grpBot) / 2, grpTxt, style=label.style_label_left, color=color(na), textcolor=grpCol, size=size.small, textalign=text.align_left))
+                    grpTxt := array.get(lvT, ix)
+                    grpTop := y
+                    grpBot := y
+                    grpCol := array.get(lvC, ix)
+            array.push(drawLabels, label.new(xEnd, (grpTop + grpBot) / 2, grpTxt, style=label.style_label_left, color=color(na), textcolor=grpCol, size=size.small, textalign=text.align_left))
+
+plot(showHtf and showVwapH and not htfNew ? htfVwap : na, "Dönem VWAP", color=vwapCol, style=plot.style_linebr)
+
+// ── Isı çubuğu ──────────────────────────────────────────────────────────────
+// Üst satır: ısı işareti ve sağda birleşik yön • orta satır: ince renk çubuğu • alt satır: üst periyot mumu işareti
+var table heatBar = table.new(position.bottom_center, 52, 3)
+if barstate.islast and showHeatBar
+    int val = int(math.round(norm * 50))
+    bool hbHtf = heatHtf and showHtf and array.size(pOpen) > 0 and runHi > runLo
+    float hOpB = array.size(pOpen) > 0 ? array.last(pOpen) : na
+    float hPos = hbHtf ? (close - runLo) / (runHi - runLo) : na
+    int hVal = hbHtf ? int(math.round(math.max(0.0, math.min(1.0, hPos)) * 50)) : na
+    for i = 0 to 50
+        color c = i < 25 ? color.from_gradient(i, 0, 25, heatCold, heatMid) : color.from_gradient(i, 25, 50, heatMid, heatHot)
+        table.cell(heatBar, i, 0, i == 0 ? "❄️" : i == 50 ? "🔥" : "", text_size=size.small)
+        table.cell(heatBar, i, 1, "", bgcolor=c, width=1, height=heatBarH)
+        table.cell(heatBar, i, 2, "")
+    table.cell(heatBar, val, 0, "Isı " + str.tostring(normPct, "0.00") + "%\n▼", text_color=heatColor, text_size=size.small)
+    if hbHtf
+        bool hUp = close >= hOpB
+        table.cell(heatBar, hVal, 2, "▲\n" + htfTitle + " " + str.tostring(hPos * 100, "0") + "%", text_color=hUp ? htfBull : htfBear, text_size=size.small)
+        int dHeat = normPct >= 55 ? 1 : normPct <= 45 ? -1 : 0
+        int dHtf = close > hOpB ? 1 : close < hOpB ? -1 : 0
+        string vTxt = dHeat == 1 and dHtf == 1 ? "▲▲ Uyumlu yükseliş" : dHeat == -1 and dHtf == -1 ? "▼▼ Uyumlu düşüş" : dHeat == 0 ? "◆ Isı nötr • " + htfTitle + (dHtf == 1 ? " ▲" : " ▼") : "◆ Uyumsuz • ısı " + (dHeat == 1 ? "▲" : "▼") + " / " + htfTitle + (dHtf == 1 ? " ▲" : " ▼")
+        color vCol = dHeat == 1 and dHtf == 1 ? htfBull : dHeat == -1 and dHtf == -1 ? htfBear : panelText
+        table.cell(heatBar, 51, 0, "  " + vTxt, text_color=vCol, text_size=size.small, text_halign=text.align_left)
+    else
+        table.cell(heatBar, 51, 0, "")
+
+// ── Canlı mumda görülen seviye (yalnızca bilgi) ─────────────────────────────
+// Plan, tekrar boyamamak için SL/TP'yi mum kapanışında işler. Canlı mum seviyeye değdiyse
+// panoda "görüldü" yazılır; kesinleşmesi mum kapanışındadır. Aynı mumda SL de görüldüyse
+// motor önce stopu kontrol ettiği için SL öne çıkar.
+string liveHit = ""
+if not done and planSide != 0 and bar_index > planStart
+    float farLive = planSide == 1 ? high : low
+    bool slLive = planSide == 1 ? low <= stopPrice : high >= stopPrice
+    int seenTp = planSide * (farLive - tp3) >= 0 ? 3 : planSide * (farLive - tp2) >= 0 ? 2 : planSide * (farLive - tp1) >= 0 ? 1 : 0
+    if slLive
+        liveHit := (trailOn ? "Takip stopu" : beOn ? "Başabaş" : "SL") + " görüldü • kapanış bekleniyor"
+    else if seenTp > reached
+        liveHit := tpSym + " TP" + str.tostring(seenTp) + " görüldü • kapanış bekleniyor"
+
+// ── Pano ─────────────────────────────────────────────────────────────────────
+f_tone(int s) =>
+    s == 1 ? longCol : s == -1 ? shortCol : panelText
+
+f_arrow(int s) =>
+    s == 1 ? "▲" : s == -1 ? "▼" : "•"
+
+f_avgR(float sm, float n) =>
+    n > 0 ? (sm / n >= 0 ? "+" : "") + str.tostring(sm / n, "0.00") + "R" : "—"
+
+f_sgn(float x) =>
+    (x >= 0 ? "+" : "") + str.tostring(x, "0.0") + "R"
+
+f_vol(float x) =>
+    (x >= 0 ? "+" : "−") + str.tostring(math.abs(x), format.volume)
+
+f_px(float x) =>
+    na(x) ? "—" : str.tostring(x, format.mintick)
+
+string dockPos = dock == "Alt sağ" ? position.bottom_right : dock == "Üst sol" ? position.top_left : dock == "Alt sol" ? position.bottom_left : dock == "Üst orta" ? position.top_center : position.top_right
+var table panel = table.new(dockPos, 2, 12, bgcolor=color.new(chartBG, panelTransp), border_width=0, frame_width=0)
+f_cell(int r, string k, string val, color c, string tip) =>
+    table.cell(panel, 0, r, k, text_size=size.small, text_color=panelText, text_halign=text.align_left, tooltip=tip)
+    table.cell(panel, 1, r, val, text_size=size.small, text_color=c, text_halign=text.align_right)
+
+// Görünümlerin ortak metinleri
+string failTxt = phase != 0 ? f_fail(phase) : ""
+string prepTxt = planSide != 0 ? "Plan açık • yeni sinyal bekliyor" : phase == 0 ? "Yön onayı bekleniyor" : not dayMode and signalEpoch == epoch ? "Bu trendde sinyal verildi (Swing)" : (armed == phase ? "Kurulum ✓ " + array.get(srcNames, math.max(0, armSrc)) : "Kurulum bekleniyor") + (failTxt == "" ? " • kontroller ✓" : " • ✗" + failTxt)
+color prepCol = planSide == 0 and armed == phase and phase != 0 and failTxt == "" ? (phase == 1 ? longCol : shortCol) : panelText
+string prepTip = "Yön yönündeki bir sonraki sinyal için: kurulum hazır mı ve hangi kontrol eksik (canlı mum değerleriyle; kesinleşmesi mum kapanışındadır)."
+float nextTp = reached == 0 ? tp1 : reached == 1 ? tp2 : tp3
+string planText = liveHit != "" ? liveHit : planSide != 0 ? "TP" + str.tostring(reached + 1) + "  ▸  " + str.tostring(nextTp, format.mintick) + (trailOn ? "  •  SL takipte" : beOn ? "  •  SL başabaş" : "") : result
+string srcName = useFp ? "Footprint" : useSub ? "Mum içi (" + subTF + ")" : clvOnly ? "Tahmin (CLV, seçili)" : "Tahmin (CLV)"
+string deltaTxt = not volOK ? "⚠ Hacim yok • delta atlandı" : dClass + " • " + srcName + " • " + (deltaPct >= 0 ? "+" : "") + str.tostring(deltaPct, "0") + "%"
+string deltaTip = "Son 20 mumun deltası (alış − satış) / hacim ve veri sınıfı:\nA footprint (hacim ±%10 tutarlı) • B alt periyot verisi tam (mumların en az %90'ı) ve hacim ±%10 tutarlı • C eksik ya da tutarsız veri • D kapanış konumundan (CLV) tahmin.\nOtomatik kaynakta sıra: mum içi → footprint → CLV. D görünüyorsa: footprint kapalı ya da son 20 mumun birinde footprint / alt periyot verisi yok."
+float hOpX = array.size(pOpen) > 0 ? array.last(pOpen) : na
+bool cvdDiv = not na(hOpX) and ((close > hOpX and cvdWeek < 0) or (close < hOpX and cvdWeek > 0))
+string fpTxt = (fpNShow > 0 ? "✓ Gerçek footprint (" + str.tostring(fpNShow) + " / " + str.tostring(fpAllShow) + " mum)" : fpUse ? "⚠ Footprint yok • tahmin" : "Tahmin (footprint kapalı)") + (showPrevLv and pvAllS > 0 ? " • önceki " + str.tostring(pvFpNS) + "/" + str.tostring(pvAllS) : "")
+string fpTip = "Bu dönem: gerçek footprint verisi kullanılan mum / dönemin mum sayısı. Önceki: dönem kapanışında sabitlenen önceki dönem profilinde footprint kullanılan mum / toplam. Footprint son " + str.tostring(fpDepth) + " mumda kullanılır; olmayan mumlarda hacim mum aralığına dağıtılır (alış payı mum içi veriden ya da CLV'den)."
+
+if barstate.islast and dock != "Kapalı"
+    string head = viewMode == "Klasik" ? "IMPERION X Pro" : "IMPERION X Pro • " + viewMode
+    f_cell(0, head, phase == 1 ? "▲ YÜKSELİŞ" : phase == -1 ? "▼ DÜŞÜŞ" : "• YATAY", f_tone(phase), "")
+    table.cell(panel, 0, 0, head, text_size=size.small, text_color=ink, text_halign=text.align_left)
+    if viewMode == "Klasik"
+        f_cell(1, "Makro", macroSide == 1 ? "▲ Yükseliş" : macroSide == -1 ? "▼ Düşüş" : "• Nötr", f_tone(macroSide), "")
+        bool allUp = voters > 0 and votesUp == voters
+        bool allDn = voters > 0 and votesDn == voters
+        string htfTxt = voters == 0 ? "— Üst periyot yok (filtre atlandı)" : allUp ? "▲ Oy birliği" : allDn ? "▼ Oy birliği" : "Karışık (" + f_arrow(h1) + f_arrow(h2) + f_arrow(h3) + ")"
+        f_cell(2, "Üst periyot", htfTxt, allUp ? longCol : allDn ? shortCol : panelText, "Kapanmış üst periyot mumlarının yönü (şu an): " + voteTxt + "\nDay trade modunda giriş kuralı çoğunluktur. Sinyal anındaki oylar sinyal simgesinin ipucunda yazar.")
+        string sigText = not chartOK ? "⚠ Standart mum seçin" : na(lastSignalBar) ? "—" : (lastSignalDir == 1 ? longSym + " LONG" : shortSym + " SHORT") + (lastStrong ? " +" : "") + "  ·  " + str.tostring(bar_index - lastSignalBar) + " mum"
+        f_cell(3, "Sinyal", sigText, not chartOK ? shortCol : lastCounter ? counterCol : f_tone(lastSignalDir), not chartOK ? "Heikin Ashi, Renko gibi mumlarda fiyatlar gerçek değildir; sinyal verilmez." : "")
+        f_cell(4, "Plan", planText, planSide != 0 ? f_tone(planSide) : panelText, sel == 0 ? "" : "Çıkış modeli: " + exitModel)
+        string sessTxt = not dayMode ? "Filtre yok (Swing)" : sessMode == "Kapalı" ? "Filtre kapalı" : sessOK ? "● Açık" : "○ Kapalı"
+        f_cell(5, "Seans", sessTxt, sessOK ? ink : panelText, "")
+        f_cell(6, "Delta", deltaTxt, not volOK ? shortCol : dClass == "C" or dClass == "D" ? panelText : ink, deltaTip)
+        if showStats
+            string resTxt = stTrades == 0 ? "—" : str.tostring(stTrades) + " işlem • TP1 %" + str.tostring(100.0 * stTp1 / stTrades, "0") + " • TP3 %" + str.tostring(100.0 * stTp3 / stTrades, "0")
+            f_cell(7, "Sonuçlar", resTxt, ink, "")
+            string rTxt = stTrades == 0 ? "—" : costOff ? f_sgn(stR) + " (ort. " + f_avgR(stR, stTrades) + ")" : "brüt " + f_sgn(stR) + " • net " + f_sgn(stNet) + " (ort. " + f_avgR(stNet, stTrades) + ")"
+            f_cell(8, "Toplam R", rTxt, stNet >= 0 ? longCol : shortCol, "Brüt: maliyetsiz. TP3 = +3R, stop = −1R, başabaş = 0R, süre dolumu / yön değişimi = kapanıştaki R (kısmi modellerde paylar ağırlıklı).\nNet: komisyon, spread / kayma ve taşıma maliyeti düşülmüş (gidiş-dönüş yaklaşık %" + str.tostring(costPct, "0.00") + ").\nGiriş: " + (entryNext ? "sinyalden sonraki mumun açılışı" : "sinyal mumunun kapanışı (v2.7)") + " • model: " + exitModel + ".\nAyrıntı: Ayarlar → 9 → Performans raporu tablosu.")
+        if showHtf and not na(hOpX)
+            float hChg = hOpX != 0 ? 100.0 * (close - hOpX) / hOpX : 0.0
+            string hTxt = (close >= hOpX ? "▲ " : "▼ ") + (hChg >= 0 ? "+" : "") + str.tostring(hChg, "0.0") + "%" + (showAvgRng and not na(rngPct) ? " • " + rngName + " %" + str.tostring(rngPct, "0") : "") + (htfLeft != "" ? " • " + tSym + htfLeft : "")
+            f_cell(9, htfTitle + " mum", hTxt, close >= hOpX ? longCol : shortCol, "Dönem açılışına göre değişim • kullanılan ortalama aralık yüzdesi • dönem kapanışına kalan süre")
+            string pN = htf == "D" ? "Dünün" : htf == "W" ? "Geçen haftanın" : "Geçen ayın"
+            string sTxt = na(pdH) ? "—" : runHi > pdH and close < pdH ? "⚠ " + pN + " yükseği süpürüldü, fiyat altında" : runLo < pdL and close > pdL ? "⚠ " + pN + " düşüğü süpürüldü, fiyat üstünde" : close > pdH ? "▲ " + pN + " yükseğinin üstünde" : close < pdL ? "▼ " + pN + " düşüğünün altında" : pN + " aralığının içinde"
+            f_cell(10, "Önceki dönem", sTxt, close > pdH ? longCol : close < pdL ? shortCol : ink, "Süpürme: fiyat önceki dönemin yükseğini / düşüğünü aşıp tekrar içeri döndü (likidite alımı). Yön teyidi değildir; tek başına işlem sinyali olarak kullanılmamalı.")
+            f_cell(11, "Profil verisi", fpTxt, fpNShow > 0 ? longCol : panelText, fpTip)
+    else if viewMode == "Piyasa"
+        f_cell(1, "Rejim", regName + " • uzama " + (extAtr >= 0 ? "+" : "") + str.tostring(extAtr, "0.0") + " ATR" + (overExt ? " ⚠" : ""), regime == 1 ? f_tone(trend) : overExt ? counterCol : ink, "Yönden ayrı piyasa durumu: Güçlü trend • Yatay (düşük verimlilik) • Sıkışma (dar aralık / düşük oynaklık) • Genişleme (ATR ve hacim artışı) • Geçiş.\nUzama: fiyatın trend ortasına uzaklığı (ATR).")
+        f_cell(2, "Makro / üst periyot", f_arrow(macroSide) + " makro • " + (voters == 0 ? "üst periyot yok" : voteTxt), f_tone(macroSide), "")
+        f_cell(3, "Delta", deltaTxt + (getSub ? " • kapsam %" + str.tostring(100.0 * subCov, "0") : ""), not volOK ? shortCol : dClass == "C" or dClass == "D" ? panelText : ink, deltaTip + "\nKapsam: bu mumda gelen alt periyot mumu / beklenen.")
+        f_cell(4, "CVD gün / hafta", v == 0 ? "—" : f_vol(cvdDay) + " / " + f_vol(cvdWeek) + (cvdDiv ? " • ⚠ fiyatla uyumsuz" : ""), cvdWeek > 0 ? longCol : cvdWeek < 0 ? shortCol : ink, "Gün / hafta başından birikimli delta. Kaynak: footprint > mum içi veri > CLV.\nUyumsuz: fiyat haftalık açılışın üstünde ama haftalık CVD negatif (ya da tersi).")
+        f_cell(5, "RVOL / ATR yüzdelik", str.tostring(relV, "0.00") + "x • %" + str.tostring(nz(atrRank), "0"), relV >= 1.5 ? ink : panelText, "RVOL: hacim / " + (seasonal and secondsChart == 3600 ? "haftanın aynı saatinin ortalaması" : "son 20 mumun ortalaması") + ".\nATR yüzdelik: güncel ATR'nin son 200 mumdaki sırası.")
+        f_cell(6, "Dengesizlik yığını", fpVolBar > 0 ? "alış " + str.tostring(buyStack) + " • satış " + str.tostring(sellStack) + " satır" : "— (footprint yok)", buyStack >= 3 ? longCol : sellStack >= 3 ? shortCol : panelText, "Footprint: bu mumda art arda dengesizlik (imbalance) gösteren en uzun satır dizisi. 3 ve üstü güçlü tek yönlü akış sayılır.")
+        f_cell(7, "VWAP gün / hafta / ay", f_px(dayVW) + " / " + f_px(weekVW) + " / " + f_px(monthVW), ink, "")
+        f_cell(8, "Gün VWAP ±1σ", f_px(dayBandL) + " / " + f_px(dayBandH), close > dayBandH ? longCol : close < dayBandL ? shortCol : ink, "")
+        string pTxt = "—"
+        if profOK
+            [dpI, dLo, dHi] = f_va(profVol, vaPct)
+            float dPoc = profMn + profStep * (dpI + 0.5)
+            float dVah = profMn + profStep * (dHi + 1)
+            float dVal = profMn + profStep * dLo
+            pTxt := (na(pvPocS) ? "POC —" : dPoc >= pvPocS ? "POC ▲ öncekinin üstünde" : "POC ▼ öncekinin altında") + " • " + (close > dVah ? "fiyat VA üstünde" : close < dVal ? "fiyat VA altında" : "fiyat VA içinde") + " • VWAP " + (vwSlope >= 0 ? "▲" : "▼")
+        f_cell(9, "Profil / VWAP", pTxt, ink, "Bu dönemin POC'u önceki dönem POC'una göre nerede • fiyat bu dönemin değer alanına (VA) göre nerede • dönem VWAP'ının son 3 mumdaki eğimi.")
+        string sessTxt = not dayMode ? "Filtre yok (Swing)" : sessMode == "Kapalı" ? "Filtre kapalı" : sessOK ? "● Açık" : "○ Kapalı"
+        f_cell(10, "Seans", sessTxt, sessOK ? ink : panelText, "")
+        f_cell(11, "Hazırlık", prepTxt, prepCol, prepTip)
+    else if viewMode == "İşlem"
+        f_cell(1, "Son plan", planDir == 0 ? "—" : (planDir == 1 ? longSym + " LONG" : shortSym + " SHORT") + " • #" + str.tostring(planId) + " • " + (planSrc >= 0 ? array.get(srcNames, planSrc) : "—"), f_tone(planDir), "")
+        f_cell(2, "Skor / rejim", planDir == 0 ? "—" : str.tostring(planScore) + " • " + f_regName(planReg, planDir), ink, "Giriş anındaki skor ve rejim.")
+        f_cell(3, "Giriş / risk", planDir == 0 ? "—" : f_px(reference) + " • 1R = " + f_px(riskUnit) + (atr > 0 ? " (" + str.tostring(riskUnit / atr, "0.0") + " ATR)" : ""), ink, entryNext ? "Giriş, sinyalden sonraki mumun açılışıdır." : "Giriş, sinyal mumunun kapanışıdır.")
+        f_cell(4, "SL", f_px(stopPrice) + (trailOn ? " • takip" : beOn ? " • başabaş" : ""), slCol, "")
+        f_cell(5, "TP1 / TP2 / TP3", f_px(tp1) + " / " + f_px(tp2) + " / " + f_px(tp3), tpCol, "")
+        f_cell(6, "Kalan pay / ulaşılan", planSide != 0 ? "%" + str.tostring(100.0 * array.get(mRem, sel), "0") + " • TP" + str.tostring(reached) : "—", ink, "")
+        f_cell(7, "MAE / MFE", planDir == 0 ? "—" : str.tostring(planMae, "0.00") + "R / " + str.tostring(planMfe, "0.00") + "R", ink, "MAE: işlem sırasında en kötü ters hareket • MFE: en iyi lehte hareket (R cinsinden).")
+        f_cell(8, "Hedef alanı LONG / SHORT", (na(oppL) ? "açık" : str.tostring(oppL / unitL, "0.0") + "R") + " / " + (na(oppS) ? "açık" : str.tostring(oppS / unitS, "0.0") + "R"), ink, "Girişten sinyal yönündeki en yakın karşı seviyeye uzaklık (R): önceki dönem yüksek / düşük, POC / VAH / VAL, dönem açılışı, karşı order block.")
+        f_cell(9, "Plan", planText, planSide != 0 ? f_tone(planSide) : panelText, "")
+        f_cell(10, costOff ? "Model / son R" : "Model / son net", exitModel + " • " + (na(lastNetR) ? "—" : f_sgn(lastNetR)), ink, costOff ? "Son kapanan işlemin sonucu (maliyet kapalı)." : "Son kapanan işlemin net sonucu.")
+        f_cell(11, "Hazırlık", prepTxt, prepCol, prepTip)
+    else
+        // Seviyeler
+        string dP = "—"
+        string dVA = "—"
+        string hl = "—"
+        if profOK
+            [dpI, dLo, dHi] = f_va(profVol, vaPct)
+            dP := f_px(profMn + profStep * (dpI + 0.5))
+            dVA := f_px(profMn + profStep * dLo) + " / " + f_px(profMn + profStep * (dHi + 1))
+            // İkincil yoğun (HVN) ve seyrek (LVN) kutu: komşularından büyük / küçük olanlar
+            float hvP = na
+            float lvP2 = na
+            float maxV = 0.0
+            float minV = na
+            int nbP = array.size(profVol)
+            for ix = 1 to math.max(1, nbP - 2)
+                if ix + 1 >= nbP
+                    break
+                float q = array.get(profVol, ix)
+                float qb = array.get(profVol, ix - 1)
+                float qa = array.get(profVol, ix + 1)
+                if ix != dpI and q > maxV and q > qb and q > qa
+                    hvP := profMn + profStep * (ix + 0.5)
+                    maxV := q
+                if q > 0 and qb > 0 and qa > 0 and q < qb and q < qa and (na(minV) or q < minV)
+                    lvP2 := profMn + profStep * (ix + 0.5)
+                    minV := q
+            hl := f_px(hvP) + " / " + f_px(lvP2)
+        f_cell(1, "Bu dönem POC", dP, devCol, "")
+        f_cell(2, "Bu dönem VAL / VAH", dVA, devCol, "Değer alanı: TradingView kuralı (POC'tan iki satırlık adımlarla, hacmin %" + str.tostring(vaPct) + "'i).")
+        f_cell(3, "Önceki POC", f_px(pvPocS) + (virgin ? " • dokunulmadı" : ""), prevCol, "Dokunulmadı: bu dönemde fiyat önceki dönem POC'una henüz değmedi (çıplak POC).")
+        f_cell(4, "Önceki VAL / VAH", f_px(pvValS) + " / " + f_px(pvVahS), prevCol, "")
+        f_cell(5, "Önceki düşük / yüksek", f_px(pvLoS) + " / " + f_px(pvHiS), prevCol, "")
+        f_cell(6, "İkincil HVN / LVN", hl, ink, "HVN: POC dışındaki en yoğun yerel tepe kutu • LVN: en seyrek yerel çukur kutu (bu dönem).")
+        f_cell(7, "Dönem / önceki VWAP", f_px(htfVwap) + " / " + f_px(pvVwS), vwapCol, "")
+        f_cell(8, "Gün VWAP ±1σ", f_px(dayVW) + " (" + f_px(dayBandL) + " / " + f_px(dayBandH) + ")", ink, "")
+        f_cell(9, "FVG", gapDir == 0 ? "—" : (gapDir == 1 ? "▲ " : "▼ ") + f_px(gapBot) + " – " + f_px(gapTop) + " • " + str.tostring(bar_index - gapBorn) + " mum • dolum %" + str.tostring(100.0 * gapFill, "0"), gapDir == 1 ? longCol : gapDir == -1 ? shortCol : panelText, "Açık son fiyat boşluğu (en az 0,15 ATR), yaşı ve dolum oranı.")
+        f_cell(10, "Profil verisi", fpTxt, fpNShow > 0 ? longCol : panelText, fpTip)
+        f_cell(11, "Kutu adımı", str.tostring(profStep, format.mintick) + (merged ? " • birleşik" : "") + (fullPeriod ? "" : " • kısmi dönem"), panelText, "Profil kutusu yüksekliği: dönem başındaki ATR(200) × 0,3. Fiyat 120 kutuyu aşarsa adım ikiye katlanır.")
+
+// ── Performans raporu (Pro) ─────────────────────────────────────────────────
+string perfPos = perfDock == "Alt sağ" ? position.bottom_right : perfDock == "Orta sol" ? position.middle_left : perfDock == "Orta sağ" ? position.middle_right : perfDock == "Üst sol" ? position.top_left : position.bottom_left
+var table perf = table.new(perfPos, 2, 46, bgcolor=color.new(chartBG, panelTransp), border_width=0, frame_width=0)
+var array<string> bkNames = array.from("50 altı", "50–59", "60–69", "70–79", "80–89", "90–100")
+var array<string> rgNames = array.from("Yatay", "Güçlü trend", "Sıkışma", "Genişleme", "Geçiş")
+var array<string> mNames = array.from("A Tam pozisyon (TP3 / stop)", "B Başabaş (TP1 sonrası)", "C Dengeli 33 / 33 / 34", "D Takip 25 / 25 / 50")
+f_pr(int r, string k, string val, color c) =>
+    table.cell(perf, 0, r, k, text_size=size.small, text_color=panelText, text_halign=text.align_left)
+    table.cell(perf, 1, r, val, text_size=size.small, text_color=c, text_halign=text.align_right)
+f_pf(float p, float l) =>
+    l > 0 ? str.tostring(p / l, "0.00") : p > 0 ? "∞" : "—"
+f_grp(float n, float sm) =>
+    n > 0 ? str.tostring(n, "0") + " işlem • " + f_avgR(sm, n) : "—"
+f_rc(float sm) =>
+    sm > 0 ? longCol : sm < 0 ? shortCol : panelText
+if barstate.islast and showPerf
+    string oosD = str.format_time(oosFrom, "dd.MM.yyyy")
+    f_pr(0, "PERFORMANS RAPORU • " + exitModel, "giriş: " + (entryNext ? "sonraki açılış" : "sinyal kapanışı") + (labActive ? " • laboratuvar AÇIK" : "") + (costOff ? " • maliyet kapalı" : " • maliyet ≈%" + str.tostring(costPct, "0.00")), ink)
+    f_pr(1, "İşlem / kârlı (net)", str.tostring(stTrades) + " • %" + (stTrades > 0 ? str.tostring(100.0 * stWin / stTrades, "0") : "—"), ink)
+    f_pr(2, "Brüt R / net R", f_sgn(stR) + " / " + f_sgn(stNet), f_rc(stNet))
+    f_pr(3, "Ortalama net R / işlem", f_avgR(stNet, stTrades), f_rc(stNet))
+    f_pr(4, "Kâr faktörü (net)", f_pf(stPos, stNeg), stPos >= stNeg ? longCol : shortCol)
+    f_pr(5, "En büyük düşüş / kayıp serisi", (stDD > 0 ? "−" + str.tostring(stDD, "0.0") + "R" : "0R") + " • " + str.tostring(stLossMax) + " işlem", ink)
+    f_pr(6, "Toplam maliyet", stTrades > 0 ? "−" + str.tostring(stCost, "0.0") + "R (ort. " + str.tostring(stCost / stTrades, "0.00") + "R)" : "—", ink)
+    f_pr(7, "Ort. MAE / MFE", stTrades > 0 ? str.tostring(stMae / stTrades, "0.00") + "R / " + str.tostring(stMfe / stTrades, "0.00") + "R" : "—", ink)
+    f_pr(8, "LONG", f_grp(stLn, stLR), f_rc(stLR))
+    f_pr(9, "SHORT", f_grp(stSn, stSR), f_rc(stSR))
+    f_pr(10, "Örneklem içi (< " + oosD + ")", f_grp(array.get(isoN, 0), array.get(isoR, 0)) + " • KF " + f_pf(array.get(isoP, 0), array.get(isoL, 0)), f_rc(array.get(isoR, 0)))
+    f_pr(11, "Örneklem dışı (≥ " + oosD + ")", f_grp(array.get(isoN, 1), array.get(isoR, 1)) + " • KF " + f_pf(array.get(isoP, 1), array.get(isoL, 1)), f_rc(array.get(isoR, 1)))
+    f_pr(12, "ÇIKIŞ MODELLERİ (net, aynı girişler)", sel == 0 ? "" : "en doğru karşılaştırma: model A", ink)
+    for m = 0 to 3
+        f_pr(13 + m, array.get(mNames, m) + (m == sel ? " ◀" : ""), f_grp(array.get(mN, m), array.get(mSum, m)) + " • KF " + f_pf(array.get(mPos, m), array.get(mNeg, m)), f_rc(array.get(mSum, m)))
+    f_pr(17, "SKOR GRUPLARI (net)", scoreModel, ink)
+    for i = 0 to 5
+        f_pr(18 + i, "Skor " + array.get(bkNames, i), f_grp(array.get(bkN, i), array.get(bkR, i)), f_rc(array.get(bkR, i)))
+    f_pr(24, "KURULUM TÜRLERİ (net)", "", ink)
+    for i = 0 to 8
+        f_pr(25 + i, array.get(srcNames, i), f_grp(array.get(suN, i), array.get(suR, i)), f_rc(array.get(suR, i)))
+    f_pr(34, "REJİM (giriş anı, net)", "", ink)
+    for i = 0 to 4
+        f_pr(35 + i, array.get(rgNames, i), f_grp(array.get(rgN, i), array.get(rgR, i)), f_rc(array.get(rgR, i)))
+    f_pr(40, "Elenen aday (mum)", "seans " + str.tostring(array.get(blk, 0)) + " • trend " + str.tostring(array.get(blk, 1)) + " • momentum " + str.tostring(array.get(blk, 2)), ink)
+    f_pr(41, "", "delta " + str.tostring(array.get(blk, 3)) + " • üst periyot " + str.tostring(array.get(blk, 4)) + " • makro " + str.tostring(array.get(blk, 5)), ink)
+    f_pr(42, "", "risk / hedef " + str.tostring(array.get(blk, 6)) + " • rejim " + str.tostring(array.get(blk, 7)) + " • skor " + str.tostring(array.get(blk, 8)) + " • veri / mum " + str.tostring(array.get(blk, 9)) + " • laboratuvar " + str.tostring(array.get(blk, 10)), ink)
+    f_pr(43, "Belirsiz mum (SL ve TP aynı mumda)", str.tostring(stAmbig) + " • stop sayıldı", ink)
+
+// ── Veri penceresi ve alarmlar ──────────────────────────────────────────────
+plot(phase, "Yön (+1 / -1)", display=display.data_window)
+plot(sigDir != 0 ? sigScore : na, "Sinyal skoru", display=display.data_window)
+plot(normPct, "Isı %", display=display.data_window)
+plot(stR, "Toplam R", display=display.data_window)
+plot(stNet, "Net R", display=display.data_window)
+plot(regime, "Rejim (0 yatay, 1 trend, 2 sıkışma, 3 genişleme, 4 geçiş)", display=display.data_window)
+plot(barDPct, "Mum deltası %", display=display.data_window)
+plot(relV, "RVOL", display=display.data_window)
+plot(100.0 * subCov, "Alt periyot kapsamı %", display=display.data_window)
+
+alertcondition(goLong, "LONG", "🪙 IMPERION X LONG | {{ticker}} {{interval}} | {{close}}")
+alertcondition(goShort, "SHORT", "🔱 IMPERION X SHORT | {{ticker}} {{interval}} | {{close}}")
+alertcondition(tp1Hit, "TP1", "🎯 {{ticker}} {{interval}} | TP1")
+alertcondition(tp2Hit, "TP2", "🎯 {{ticker}} {{interval}} | TP2")
+alertcondition(tp3Hit, "TP3", "🎯 {{ticker}} {{interval}} | TP3")
+alertcondition(stopHit, "SL", "{{ticker}} {{interval}} | Stop / başabaş")
+alertcondition(buyBase and v3, "Alıcı balonu", "{{ticker}} {{interval}} | Büyük alıcı hacmi")
+alertcondition(sellBase and v3, "Satıcı balonu", "{{ticker}} {{interval}} | Büyük satıcı hacmi")
+alertcondition(absSell, "Satış emilimi (delta onaylı)", "{{ticker}} {{interval}} | Satış emilimi adayı: negatif delta, kapanış üst yarıda")
+alertcondition(absBuy, "Alış emilimi (delta onaylı)", "{{ticker}} {{interval}} | Alış emilimi adayı: pozitif delta, kapanış alt yarıda")
+alertcondition(htfNew, "Yeni üst periyot mumu", "{{ticker}} | Yeni üst periyot mumu açıldı")
+alertcondition(sweepPdH, "Önceki dönem yükseği süpürüldü", "{{ticker}} {{interval}} | Önceki dönem yükseği süpürüldü, kapanış altında")
+alertcondition(sweepPdL, "Önceki dönem düşüğü süpürüldü", "{{ticker}} {{interval}} | Önceki dönem düşüğü süpürüldü, kapanış üstünde")
+alertcondition(rngHit, "Ortalama aralık doldu", "{{ticker}} {{interval}} | Dönem ortalama aralığın %100'üne ulaştı")
+
+if goLong or goShort
+    string entryTxt = (goLong ? longSym : shortSym) + " IMPERION X Pro | " + syminfo.tickerid + " " + timeframe.period + (goLong ? " | LONG" : " | SHORT") + (isStrong ? " +" : "") + " | 🎫 " + str.tostring(close, format.mintick) + (entryNext ? " (sonraki açılış)" : "") + " | SL " + str.tostring(stopPrice, format.mintick) + " | TP1 " + str.tostring(tp1, format.mintick) + " | TP2 " + str.tostring(tp2, format.mintick) + " | TP3 " + str.tostring(tp3, format.mintick) + " | " + (planSrc >= 0 ? array.get(srcNames, planSrc) : "") + " | skor " + str.tostring(planScore) + " | #" + str.tostring(planId)
+    alert(alertFmt == "JSON" ? f_json("entry", planDir, "signal", na, na) : entryTxt, alert.freq_once_per_bar_close)
+if closedNow
+    string exitTxt = "IMPERION X Pro | " + syminfo.tickerid + " " + timeframe.period + " | #" + str.tostring(planId) + " kapandı: " + result + (costOff ? " | " + str.tostring(closeR, "0.00") + "R" : " | brüt " + str.tostring(closeR, "0.00") + "R • net " + str.tostring(lastNetR, "0.00") + "R")
+    alert(alertFmt == "JSON" ? f_json("exit", planDir, result, closeR, lastNetR) : exitTxt, alert.freq_once_per_bar_close)
+if alertFmt == "JSON" and not closedNow and planSide != 0 and (tp1Hit or tp2Hit)
+    alert(f_json(tp2Hit ? "tp2" : "tp1", planDir, "target", array.get(mReal, sel), na), alert.freq_once_per_bar_close)

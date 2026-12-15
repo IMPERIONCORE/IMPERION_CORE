@@ -1,0 +1,164 @@
+# IMPERION X Pro 3.3: Telegram + cTrader sinyal servisi
+
+Railway üzerinde çalışan küçük bir web servisi. TradingView'deki **IMPERION X Pro 3.3**
+göstergesinin JSON alarmlarını alır:
+
+1. **Telegram'a** sinyal, TP ve kapanış mesajı gönderir.
+2. İsteğe bağlı olarak (`EXECUTE=true`) **cTrader** hesabında aynı planı uygular:
+   - Piyasa emri, SL ve TP3 ile açılır.
+   - TP1/TP2'de model kadar kısmi kapanış yapılır ve stop taşınır.
+   - Plan bitince kalan kapatılır.
+
+```
+TradingView (Pro 3.3, alert JSON) ──webhook──▶ Railway servis ──▶ Telegram
+                                                        └──────▶ cTrader Open API (TLS 5035)
+```
+
+Sinyal motoru Python'a çevrilmedi. Footprint ve alt zaman dilimi delta verisi yalnız
+TradingView'de var. Bu yüzden sinyali gösterge üretir, servis yalnız iletir ve uygular.
+Pine kodu: [`../pine/IMPERION_X_Pro33.pine`](../pine/IMPERION_X_Pro33.pine).
+
+## Güvenlik varsayılanları
+
+- `EXECUTE=false`: hiç emir gönderilmez, yalnız Telegram mesajı gider.
+- `CTRADER_ENV=demo`: canlı hesap, `CTRADER_ALLOW_LIVE=true` olmadan **reddedilir**.
+- Emirlerin hepsi `ORDER_LABEL` (IMPERION) etiketiyle açılır.
+  - Servis yalnız bu etiketli pozisyonlara dokunur.
+  - Elle açtığınız işlemlere dokunmaz.
+- Risk sınırları her yeni işlemden önce kontrol edilir. Biri aşılırsa işlem açılmaz ve
+  Telegram'a nedeni yazılır.
+  - İşlem başına risk %1.
+  - Günlük zarar %2.
+  - Açık toplam risk %3.
+  - En fazla 3 pozisyon.
+- Lot her zaman aşağı yuvarlanır. Asgari lot riski aşıyorsa işlem atlanır, büyütülmez.
+- Webhook adresindeki gizli token yanlışsa 404 döner.
+  - `/health` hesap bilgisi göstermez.
+- Gizli değerler (token, secret) yalnız Railway Variables'ta durur. Depoya yazılmaz.
+
+## 1) Telegram botu
+
+1. Telegram'da **@BotFather** → `/newbot` → bota ad verin → verilen **token**'ı saklayın.
+2. Botla bir sohbet açıp `/start` yazın.
+   - Kanal kullanacaksanız botu kanala yönetici olarak ekleyin.
+3. Sohbet id'sini bulmak için tarayıcıda `https://api.telegram.org/bot<TOKEN>/getUpdates`
+   adresini açın. `"chat":{"id": ...}` değeri `TELEGRAM_CHAT_ID`'dir.
+   - Kanal id'leri `-100…` ile başlar.
+
+## 2) Railway
+
+1. Railway → **New Project → Deploy from GitHub repo** → `IMPERION_CORE`.
+2. Servis **Settings** ayarları:
+   - **Root Directory** = `signal_bot`.
+   - Branch istediğiniz dal (ör. `main`, birleştirdikten sonra).
+   - Builder Dockerfile; `railway.json` bunu kendisi ayarlar.
+3. **Volume ekleyin**, mount path `/data`.
+   - Token'lar, açık plan kayıtları ve tekrar koruması burada saklanır.
+   - Volume olmazsa her yeniden başlatmada bunlar kaybolur.
+4. **Settings → Networking → Generate Domain**. Çıkan adresi `PUBLIC_URL` olarak yazın.
+5. **Variables** (asgari):
+
+| Değişken | Değer |
+|---|---|
+| `WEBHOOK_TOKEN` | en az 16 karakterlik rastgele metin (ör. bir parola üreticisinden 32 karakter) |
+| `TELEGRAM_BOT_TOKEN` | BotFather token'ı |
+| `TELEGRAM_CHAT_ID` | sohbet id'si |
+| `PUBLIC_URL` | `https://<alan-adınız>` |
+
+   Diğerleri için `.env.example` dosyasına bakın.
+
+6. Deploy bitince `https://<alan-adınız>/health` adresi `{"status":"ok",…}` dönmeli.
+   Telegram'a "servis çalışıyor" mesajı gelir.
+
+## 3) TradingView alarmı
+
+1. Grafikte **IMPERION X Pro 3.3** → Ayarlar → *9 Performans, maliyet ve ölçüm (Pro)* grubu.
+   - **Alarm mesaj biçimi = JSON**.
+   - Gösterge giriş, TP1, TP2 ve plan kapanışı için ayrı JSON mesajı gönderir.
+   - Aynı gruptaki **Grafikteki planın çıkış modeli** (A/B/C/D), cTrader'daki kısmi kapanışı da belirler.
+2. **Alarm oluştur**:
+   - Koşul: `IMPERION X Pro` (gösterge adı) → **Any alert() function call** (Herhangi bir alert() çağrısı).
+   - Süre: açık uçlu.
+   - **Bildirimler → Webhook URL**: `https://<alan-adınız>/webhook/<WEBHOOK_TOKEN>`.
+   - Mesaj kutusunu boş bırakın. Gösterge mesajı kendisi doldurur.
+3. Her sembol/zaman dilimi için ayrı alarm kurun (ör. BTCUSDT 1s, XAUUSD 1s).
+   - Alarm kurulduğu andaki gösterge ayarlarını kullanır.
+   - Ayar değiştirirseniz alarmı silip yeniden kurun.
+
+## 4) cTrader bağlantısı (yalnız otomatik işlem için)
+
+1. <https://openapi.ctrader.com> → cTrader ID ile giriş → **Applications → Add new app**.
+2. **Redirect URI**: `https://<alan-adınız>/ctrader/callback`.
+3. Uygulama onaylanınca **Client ID** ve **Secret** değerlerini Railway'e girin:
+   - `CTRADER_CLIENT_ID`
+   - `CTRADER_CLIENT_SECRET`
+   - `CTRADER_ENV=demo`
+   - `CTRADER_ACCOUNT_ID=<hesap numarası>`
+4. Tarayıcıda `https://<alan-adınız>/ctrader/login/<WEBHOOK_TOKEN>` adresini açın.
+   - cTrader'da hesaba izin verin.
+   - "yetki kaydedildi" sayfası görünür; Telegram'a bildirim gelir.
+   - Token'lar `/data`'da saklanır ve süresi dolunca kendiliğinden yenilenir.
+5. Önce `EXECUTE=false` ile birkaç gün yalnız sinyal izleyin. Sonra `EXECUTE=true` yapın.
+   Durum: `https://<alan-adınız>/status/<WEBHOOK_TOKEN>`.
+
+### Sembol eşleme
+
+TradingView'deki sembol (borsa öneki olmadan) cTrader'daki sembol adına çevrilir. Varsayılanlar:
+
+| TradingView | cTrader |
+|---|---|
+| `BTCUSDT`, `BTCUSDT.P`, `BTCUSD` | `BITCOIN` |
+| `XAUUSD`, `GOLD` | `XAUUSD` |
+
+Başka sembol için `SYMBOL_MAP={"ETHUSDT":"ETHEREUM"}` ekleyin. Eşlemesi olmayan sinyal
+yine Telegram'a gider ama işlem açılmaz.
+
+### Fiyat farkı nasıl çözülür
+
+TradingView fiyatı (ör. Binance BTCUSDT) broker fiyatından farklı olabilir. Bu yüzden:
+
+- SL ve TP3 **mesafe olarak** (giriş fiyatına göre) gönderilir.
+- Dolum fiyatı ile göstergenin giriş fiyatı arasındaki fark kaydedilir.
+- TP1/TP2 sonrası taşınan stop bu farkla kaydırılır.
+- Stop yalnız **iyileşen** yönde taşınır, asla geri açılmaz.
+
+### Model → kısmi kapanış
+
+| Gösterge modeli | TP1 | TP2 | Kalan |
+|---|---|---|---|
+| A, B | kapanış yok | kapanış yok | TP3 / plan çıkışı |
+| C | %33 | %33 | %34 |
+| D | %25 | %25 | %50 |
+
+## Uç noktalar
+
+| Yol | Açıklama |
+|---|---|
+| `GET /health` | sağlık kontrolü (gizli bilgi yok) |
+| `POST /webhook/<token>` | TradingView alarmı |
+| `GET /status/<token>` | açık planlar, günlük durum, son sonuç |
+| `GET /ctrader/login/<token>` | cTrader yetkilendirme (10 dk pencere) |
+| `GET /ctrader/callback` | OAuth dönüşü |
+
+Elle deneme (Telegram'a "test" mesajı düşer, işlem açılmaz):
+
+```bash
+curl -X POST "https://<alan-adınız>/webhook/<WEBHOOK_TOKEN>" -d '{"id":"t","event":"test","symbol":"BINANCE:BTCUSDT","dir":"LONG"}'
+```
+
+## Yerelde test
+
+```bash
+cd signal_bot && pip install -r requirements.txt pytest pytest-asyncio && pytest
+```
+
+## Notlar ve sınırlar
+
+- Railway'de **tek replika** çalıştırın (`railway.json` öyle ayarlı). İki kopya aynı
+  sinyali iki kez işleyebilir.
+- TradingView webhook'u bazen birkaç saniye gecikebilir.
+  - Emir, sinyal mumu kapandıktan sonra piyasa fiyatından açılır.
+  - Kayma olabilir.
+- Gösterge sonuçları geçmiş veriye uyarlanmıştır. Gerçek hesapta önce demoda izleyin.
+- cTrader Open API protobuf dosyaları Spotware'in MIT lisanslı `OpenApiPy` paketinden
+  alınmıştır (`app/ctrader/messages/LICENSE-spotware-OpenApiPy`).
