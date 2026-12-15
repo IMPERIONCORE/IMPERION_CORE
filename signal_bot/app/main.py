@@ -21,6 +21,8 @@ from .telegram import Telegram
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("main")
+# httpx istek URL'sini loglar; Telegram URL'si bot token'ını içerir
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 AUTH_URI = "https://openapi.ctrader.com/apps/auth"
 TOKEN_URI = "https://openapi.ctrader.com/apps/token"
