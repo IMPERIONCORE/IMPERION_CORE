@@ -89,7 +89,7 @@ class Executor:
 
     async def _open(self, sig: Signal) -> str:
         assert self.trader is not None
-        name = self.s.symbol_map.get(sig.ticker)
+        name = sig.ticker if sig.native else self.s.symbol_map.get(sig.ticker)
         if not name:
             return f"⏭ {sig.ticker} için cTrader sembolü tanımlı değil (SYMBOL_MAP)."
         if sig.id in self.store.positions:
@@ -123,7 +123,7 @@ class Executor:
         rel_tp = relative_points(tp_dist, sym.digits)
         fill = await self.trader.market_order(sym, sig.direction, volume, rel_sl, rel_tp,
                                               comment=sig.id, client_order_id=f"{self.s.label}-{sig.id}")
-        offset = fill.price - sig.entry
+        offset = 0.0 if sig.native else fill.price - sig.entry
         self.store.put_position(sig.id, {
             "position_id": fill.position_id, "symbol": name, "symbol_id": sym.id, "direction": sig.direction,
             "initial_volume": fill.volume, "volume": fill.volume, "offset": offset, "risk_money": actual_risk,

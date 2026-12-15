@@ -262,6 +262,20 @@ class CTraderTrader:
                 quote_asset_id=int(light.quoteAssetId))
         return self._symbols[sid]
 
+    async def trendbars(self, symbol_id: int, period: str, from_ms: int, to_ms: int) -> list[tuple]:
+        """Mumlar: (açılış zamanı s, açılış, yüksek, düşük, kapanış, tick hacmi), eskiden yeniye."""
+        c = await self._ready()
+        res = await c.request(oa.ProtoOAGetTrendbarsReq(
+            ctidTraderAccountId=self.account_id, symbolId=symbol_id, period=model.ProtoOATrendbarPeriod.Value(period),
+            fromTimestamp=int(from_ms), toTimestamp=int(to_ms)), timeout=30)
+        out = []
+        for b in res.trendbar:
+            low = b.low / 100000.0
+            out.append((int(b.utcTimestampInMinutes) * 60, low + b.deltaOpen / 100000.0, low + b.deltaHigh / 100000.0,
+                        low, low + b.deltaClose / 100000.0, float(b.volume)))
+        out.sort()
+        return out
+
     async def positions(self) -> list[Any]:
         c = await self._ready()
         res = await c.request(oa.ProtoOAReconcileReq(ctidTraderAccountId=self.account_id))

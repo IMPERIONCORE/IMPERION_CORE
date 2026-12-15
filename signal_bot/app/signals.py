@@ -43,6 +43,7 @@ class Signal:
     r_net: float | None = None
     time: int | None = None
     version: str = ""
+    native: bool = False  # True: sinyal cTrader verisiyle üretildi (sembol cTrader adı, fiyat farkı yok)
 
     @property
     def ticker(self) -> str:

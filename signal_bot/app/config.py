@@ -65,6 +65,12 @@ class Settings:
     symbol_map: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_SYMBOL_MAP))
     allowed_tf: set[str] = field(default_factory=set)
     data_dir: str = "/data"
+    # TradingView'siz motor (cTrader mumlarıyla sinyal üretir)
+    engine: bool = True
+    engine_symbols: str = "BITCOIN:crypto,XAUUSD:other,#USNDAQ100:nas"
+    exit_model: str = "A"
+    engine_window: int = 2000
+    session_filter: bool = True
 
     @property
     def ctrader_host(self) -> str:
@@ -81,6 +87,8 @@ class Settings:
             out.append("WEBHOOK_TOKEN en az 16 karakter olmalı (webhook kabul edilmeyecek).")
         if not (self.telegram_token and self.telegram_chat_id):
             out.append("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID eksik: Telegram mesajı gönderilmez.")
+        if self.engine and not self.ctrader_ready:
+            out.append("ENGINE açık ama cTrader bağlantısı yok: motor veri alamaz, sinyal üretilmez.")
         if self.execute and not self.ctrader_ready:
             out.append("EXECUTE açık ama CTRADER_CLIENT_ID / CTRADER_CLIENT_SECRET eksik: işlem açılmaz.")
         if self.ctrader_env == "live" and not self.account_id:
@@ -120,4 +128,9 @@ def load_settings() -> Settings:
         symbol_map=symbol_map,
         allowed_tf=allowed,
         data_dir=data_dir,
+        engine=_bool("ENGINE", True),
+        engine_symbols=_str("ENGINE_SYMBOLS", "BITCOIN:crypto,XAUUSD:other,#USNDAQ100:nas"),
+        exit_model=(_str("EXIT_MODEL", "A")[:1].upper() if _str("EXIT_MODEL", "A")[:1].upper() in "ABCD" else "A"),
+        engine_window=max(300, _int("ENGINE_WINDOW", 2000)),
+        session_filter=_bool("SESSION_FILTER", True),
     )

@@ -31,11 +31,19 @@ settings = load_settings()
 store = Store(settings.data_dir)
 telegram = Telegram(settings.telegram_token, settings.telegram_chat_id)
 trader = None
-if settings.execute:
+if settings.execute or settings.engine:
     from .ctrader.trader import CTraderTrader
 
     trader = CTraderTrader(settings, store, notify=telegram.send)
 executor = Executor(settings, store, telegram, trader)
+engine = None
+if settings.engine and trader is not None:
+    from .engine.indicator import Params
+    from .engine.runner import Engine, parse_symbols
+
+    engine = Engine(trader, parse_symbols(settings.engine_symbols), executor.queue.put, notify=telegram.send,
+                    params=Params(exit_model=settings.exit_model, session=settings.session_filter),
+                    window=settings.engine_window)
 _login = {"until": 0.0}
 
 
@@ -46,6 +54,8 @@ async def lifespan(app: FastAPI):
     tasks = [asyncio.create_task(executor.worker(), name="executor")]
     if trader is not None:
         tasks.append(asyncio.create_task(trader.run_forever(), name="ctrader"))
+    if engine is not None:
+        tasks.append(asyncio.create_task(engine.run_forever(), name="engine"))
     log.info("Servis başladı • işlem: %s • ortam: %s", "AÇIK" if executor.trading else "kapalı",
              settings.ctrader_env)
     yield
@@ -93,7 +103,8 @@ async def webhook(token: str, request: Request) -> JSONResponse:
 async def status(token: str) -> dict:
     _check(token)
     out = {"execute": executor.trading, "ctrader": trader.status if trader is not None else "kapalı",
-           "armed_login": store.armed_login, "positions": store.positions, "day": store.data.get("day"), "last_result": executor.last_result}
+           "armed_login": store.armed_login, "engine": engine.status if engine else None,
+           "positions": store.positions, "day": store.data.get("day"), "last_result": executor.last_result}
     return out
 
 

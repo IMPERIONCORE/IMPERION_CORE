@@ -1,21 +1,27 @@
 # IMPERION X Pro 3.3: Telegram + cTrader sinyal servisi
 
-Railway üzerinde çalışan küçük bir web servisi. TradingView'deki **IMPERION X Pro 3.3**
-göstergesinin JSON alarmlarını alır:
+Railway üzerinde çalışan küçük bir web servisi. **TradingView gerekmez.**
 
-1. **Telegram'a** sinyal, TP ve kapanış mesajı gönderir.
-2. İsteğe bağlı olarak (`EXECUTE=true`) **cTrader** hesabında aynı planı uygular:
+1. **Motor** (`app/engine/`): IMPERION X Pro 3.3'ün sinyal motorunun Python sürümü.
+   Her saat başı cTrader'dan son mumları alır (1 saatlik grafik; 5 dk delta, 4S/1G/1H trend oyları)
+   ve kapanan mumda gösterge ne yapacaksa onu üretir: giriş, TP1, TP2, kapanış.
+   Varsayılan semboller: `BITCOIN`, `XAUUSD`, `#USNDAQ100` (FxPro adları).
+2. **Telegram'a** sinyal, TP ve kapanış mesajı gönderir.
+3. `EXECUTE=true` ise **cTrader** hesabında planı uygular:
    - Piyasa emri, SL ve TP3 ile açılır.
    - TP1/TP2'de model kadar kısmi kapanış yapılır ve stop taşınır.
    - Plan bitince kalan kapatılır.
 
 ```
-TradingView (Pro 3.3, alert JSON) ──webhook──▶ Railway servis ──▶ Telegram
-                                                        └──────▶ cTrader Open API (TLS 5035)
+cTrader mumları ──▶ Motor (Pro 3.3, Python) ──▶ Telegram
+                          └──────▶ cTrader Open API (TLS 5035): emir aç / kısmi kapat / kapat
+TradingView JSON alarmı (isteğe bağlı) ──webhook──┘
 ```
 
-Sinyal motoru Python'a çevrilmedi. Footprint ve alt zaman dilimi delta verisi yalnız
-TradingView'de var. Bu yüzden sinyali gösterge üretir, servis yalnız iletir ve uygular.
+Motor ile gösterge aynı kuralları uygular ama birebir aynı sinyali vermeyebilir:
+- Veri cTrader'ın (FxPro) fiyatı ve **tick hacmi**dir; TradingView'deki borsa hacmi değildir.
+- Delta, 5 dakikalık mumların yönü × tick hacmiyle hesaplanır (veri sınıfı B/C). Footprint yok.
+- Günlük/haftalık mum sınırları aracı kurumun sunucu saatine göredir.
 Pine kodu: [`../pine/IMPERION_X_Pro33.pine`](../pine/IMPERION_X_Pro33.pine).
 
 ## Güvenlik kuralları
@@ -78,7 +84,24 @@ Pine kodu: [`../pine/IMPERION_X_Pro33.pine`](../pine/IMPERION_X_Pro33.pine).
 6. Deploy bitince `https://<alan-adınız>/health` adresi `{"status":"ok",…}` dönmeli.
    Telegram'a "servis çalışıyor" mesajı gelir.
 
-## 3) TradingView alarmı
+## 3) Motor (TradingView'siz) ayarları
+
+Varsayılanlar hazırdır; değiştirmek isterseniz Railway → Variables:
+
+| Değişken | Varsayılan | Anlamı |
+|---|---|---|
+| `ENGINE` | `true` | Motoru açar. cTrader bağlantısı (bölüm 4) gerekir. |
+| `ENGINE_SYMBOLS` | `BITCOIN:crypto,XAUUSD:other,#USNDAQ100:nas` | cTrader sembol adı ve seans kuralı (`crypto` UTC 07–17, `nas` New York 09–16, `other` Londra 07–12 / New York 08–17). |
+| `EXIT_MODEL` | `A` | Çıkış modeli (A/B/C/D), göstergedeki gibi. |
+| `SESSION_FILTER` | `true` | Seans dışında yeni sinyal yok. |
+| `ENGINE_WINDOW` | `2000` | Her saat baştan hesaplanan 1 saatlik mum sayısı. |
+
+- Motor mum kapandıktan birkaç saniye sonra çalışır. Kapanıştan 15 dakikadan eski sinyal
+  (ör. servis yeniden başladıysa) işleme alınmaz.
+- `/status` her sembolün son durumunu gösterir (yön, rejim, skor, açık plan).
+- **Aynı sembol için TradingView alarmını da kurmayın**: iki kaynak aynı işlemi iki kez açar.
+
+## 3b) TradingView alarmı (isteğe bağlı)
 
 1. Grafikte **IMPERION X Pro 3.3** → Ayarlar → *9 Performans, maliyet ve ölçüm (Pro)* grubu.
    - **Alarm mesaj biçimi = JSON**.
@@ -173,6 +196,8 @@ cd signal_bot && pip install -r requirements.txt pytest pytest-asyncio && pytest
 
 - Railway'de **tek replika** çalıştırın (`railway.json` öyle ayarlı). İki kopya aynı
   sinyali iki kez işleyebilir.
+- Motor, cTrader geçmiş veri isteklerini 30 günlük (5 dk için 7 günlük) parçalarla yapar.
+  İlk açılışta veri yüklemesi birkaç dakika sürebilir; sonra yalnız yeni mumlar çekilir.
 - TradingView webhook'u bazen birkaç saniye gecikebilir.
   - Emir, sinyal mumu kapandıktan sonra piyasa fiyatından açılır.
   - Kayma olabilir.
