@@ -74,6 +74,9 @@ class Executor:
         if not self.trading:
             await self.tg.send(text + "\n\nℹ️ Otomatik işlem kapalı (yalnız sinyal).")
             return "sinyal"
+        if getattr(self.trader, "needs_arm", False):
+            await self.tg.send(text + "\n\n⏸ Canlı hesap onayı bekleniyor (/ctrader/arm): işlem açılmadı.")
+            return "onay bekleniyor"
         try:
             note = await self._open(sig)
         except CTraderError as exc:

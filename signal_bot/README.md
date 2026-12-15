@@ -18,10 +18,19 @@ Sinyal motoru Python'a çevrilmedi. Footprint ve alt zaman dilimi delta verisi y
 TradingView'de var. Bu yüzden sinyali gösterge üretir, servis yalnız iletir ve uygular.
 Pine kodu: [`../pine/IMPERION_X_Pro33.pine`](../pine/IMPERION_X_Pro33.pine).
 
-## Güvenlik varsayılanları
+## Güvenlik kuralları
 
-- `EXECUTE=false`: hiç emir gönderilmez, yalnız Telegram mesajı gider.
-- `CTRADER_ENV=demo`: canlı hesap, `CTRADER_ALLOW_LIVE=true` olmadan **reddedilir**.
+- Kod varsayılanı güvenlidir; Railway ayarları ile değiştirilir:
+  - `EXECUTE=false` iken hiç emir gönderilmez, yalnız Telegram mesajı gider.
+  - `CTRADER_ENV=demo` iken canlı hesaplar reddedilir.
+- **Canlı hesap** için üç şart birlikte gerekir:
+  1. `CTRADER_ENV=live` ve `CTRADER_ALLOW_LIVE=true`.
+  2. `CTRADER_ACCOUNT_ID`: canlı hesap numarası. Canlıda hesap kendiliğinden seçilmez.
+  3. **Onay.** Servis canlı hesaba bağlanınca Telegram'a hesap numarası ve bakiyeyi yazar.
+     `/ctrader/arm/<WEBHOOK_TOKEN>` adresi açılana kadar hiçbir işlem açmaz.
+- **Acil durdurma:** `/ctrader/disarm/<WEBHOOK_TOKEN>`.
+  - Yeni işlem açılmaz; açık pozisyonlar yerinde kalır.
+  - Yeniden başlatmak için `/ctrader/arm/<WEBHOOK_TOKEN>`.
 - Emirlerin hepsi `ORDER_LABEL` (IMPERION) etiketiyle açılır.
   - Servis yalnız bu etiketli pozisyonlara dokunur.
   - Elle açtığınız işlemlere dokunmaz.
@@ -32,8 +41,7 @@ Pine kodu: [`../pine/IMPERION_X_Pro33.pine`](../pine/IMPERION_X_Pro33.pine).
   - Açık toplam risk %3.
   - En fazla 3 pozisyon.
 - Lot her zaman aşağı yuvarlanır. Asgari lot riski aşıyorsa işlem atlanır, büyütülmez.
-- Webhook adresindeki gizli token yanlışsa 404 döner.
-  - `/health` hesap bilgisi göstermez.
+- Webhook adresindeki gizli token yanlışsa 404 döner. `/health` hesap bilgisi göstermez.
 - Gizli değerler (token, secret) yalnız Railway Variables'ta durur. Depoya yazılmaz.
 
 ## 1) Telegram botu
@@ -85,21 +93,28 @@ Pine kodu: [`../pine/IMPERION_X_Pro33.pine`](../pine/IMPERION_X_Pro33.pine).
    - Alarm kurulduğu andaki gösterge ayarlarını kullanır.
    - Ayar değiştirirseniz alarmı silip yeniden kurun.
 
-## 4) cTrader bağlantısı (yalnız otomatik işlem için)
+## 4) cTrader bağlantısı (otomatik işlem)
 
 1. <https://openapi.ctrader.com> → cTrader ID ile giriş → **Applications → Add new app**.
 2. **Redirect URI**: `https://<alan-adınız>/ctrader/callback`.
 3. Uygulama onaylanınca **Client ID** ve **Secret** değerlerini Railway'e girin:
    - `CTRADER_CLIENT_ID`
    - `CTRADER_CLIENT_SECRET`
-   - `CTRADER_ENV=demo`
-   - `CTRADER_ACCOUNT_ID=<hesap numarası>`
 4. Tarayıcıda `https://<alan-adınız>/ctrader/login/<WEBHOOK_TOKEN>` adresini açın.
    - cTrader'da hesaba izin verin.
    - "yetki kaydedildi" sayfası görünür; Telegram'a bildirim gelir.
    - Token'lar `/data`'da saklanır ve süresi dolunca kendiliğinden yenilenir.
-5. Önce `EXECUTE=false` ile birkaç gün yalnız sinyal izleyin. Sonra `EXECUTE=true` yapın.
-   Durum: `https://<alan-adınız>/status/<WEBHOOK_TOKEN>`.
+5. Canlı hesap için Railway Variables:
+   - `EXECUTE=true`
+   - `CTRADER_ENV=live`
+   - `CTRADER_ALLOW_LIVE=true`
+   - `CTRADER_ACCOUNT_ID=<canlı hesap numarası>`
+
+   Servis bağlanınca Telegram'a "CANLI cTrader hesabı bağlandı" mesajı gelir.
+   Hesap numarası ve bakiye doğruysa `https://<alan-adınız>/ctrader/arm/<WEBHOOK_TOKEN>`
+   adresini açın. Bu andan sonra her sinyalde işlem açılır.
+6. Durum: `https://<alan-adınız>/status/<WEBHOOK_TOKEN>`.
+   Acil durdurma: `https://<alan-adınız>/ctrader/disarm/<WEBHOOK_TOKEN>`.
 
 ### Sembol eşleme
 
@@ -138,6 +153,8 @@ TradingView fiyatı (ör. Binance BTCUSDT) broker fiyatından farklı olabilir. 
 | `POST /webhook/<token>` | TradingView alarmı |
 | `GET /status/<token>` | açık planlar, günlük durum, son sonuç |
 | `GET /ctrader/login/<token>` | cTrader yetkilendirme (10 dk pencere) |
+| `GET /ctrader/arm/<token>` | bağlı hesabı onayla, işlemleri başlat |
+| `GET /ctrader/disarm/<token>` | acil durdurma: yeni işlem açılmaz |
 | `GET /ctrader/callback` | OAuth dönüşü |
 
 Elle deneme (Telegram'a "test" mesajı düşer, işlem açılmaz):
@@ -159,6 +176,6 @@ cd signal_bot && pip install -r requirements.txt pytest pytest-asyncio && pytest
 - TradingView webhook'u bazen birkaç saniye gecikebilir.
   - Emir, sinyal mumu kapandıktan sonra piyasa fiyatından açılır.
   - Kayma olabilir.
-- Gösterge sonuçları geçmiş veriye uyarlanmıştır. Gerçek hesapta önce demoda izleyin.
+- Gösterge sonuçları geçmiş veriye göre ayarlandı (örneklem içi). Canlı sonuç farklı olabilir.
 - cTrader Open API protobuf dosyaları Spotware'in MIT lisanslı `OpenApiPy` paketinden
   alınmıştır (`app/ctrader/messages/LICENSE-spotware-OpenApiPy`).

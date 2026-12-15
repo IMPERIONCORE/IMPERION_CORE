@@ -91,8 +91,29 @@ async def webhook(token: str, request: Request) -> JSONResponse:
 async def status(token: str) -> dict:
     _check(token)
     out = {"execute": executor.trading, "ctrader": trader.status if trader is not None else "kapalı",
-           "positions": store.positions, "day": store.data.get("day"), "last_result": executor.last_result}
+           "armed_login": store.armed_login, "positions": store.positions, "day": store.data.get("day"), "last_result": executor.last_result}
     return out
+
+
+# ── Canlı hesap onayı ve acil durdurma ───────────────────────────────────────
+@app.get("/ctrader/arm/{token}", response_class=HTMLResponse)
+async def ctrader_arm(token: str) -> HTMLResponse:
+    _check(token)
+    if trader is None or not trader.ready.is_set() or not trader.trader_login:
+        return HTMLResponse("<h3>cTrader bağlı değil. Önce /ctrader/login adımını yapın.</h3>", status_code=409)
+    store.set_armed(trader.trader_login)
+    kind = "CANLI" if trader.is_live else "DEMO"
+    await telegram.send(f"✅ {kind} hesap {trader.trader_login} onaylandı: sinyallerde işlem açılacak.")
+    return HTMLResponse(f"<h3>✅ {kind} hesap {trader.trader_login} onaylandı. İşlemler başlayacak.</h3>"
+                        "<p>Durdurmak için /ctrader/disarm/&lt;token&gt; adresini açın.</p>")
+
+
+@app.get("/ctrader/disarm/{token}", response_class=HTMLResponse)
+async def ctrader_disarm(token: str) -> HTMLResponse:
+    _check(token)
+    store.set_armed(None)
+    await telegram.send("⏸ Canlı hesap onayı kaldırıldı: yeni işlem açılmaz (açık pozisyonlar yerinde kalır).")
+    return HTMLResponse("<h3>⏸ Yeni işlemler durduruldu. Açık pozisyonlar yerinde kaldı.</h3>")
 
 
 # ── cTrader yetkilendirme (telefondan da yapılabilir) ───────────────────────

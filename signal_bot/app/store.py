@@ -80,3 +80,19 @@ class Store:
     def set_tokens(self, access: str, refresh: str) -> None:
         self.data["tokens"] = {"access": access, "refresh": refresh}
         self.save()
+
+    # Canlı hesap onayı: yalnız kullanıcının onayladığı hesap numarasında işlem açılır
+    @property
+    def armed_login(self) -> int | None:
+        v = self.data.get("armed_login")
+        return int(v) if v is not None else None
+
+    def set_armed(self, login: int | None) -> None:
+        """login verilirse o hesap onaylanır; None verilirse yeni işlemler durdurulur."""
+        self.data["armed_login"] = login
+        self.data["paused"] = login is None
+        self.save()
+
+    @property
+    def paused(self) -> bool:
+        return bool(self.data.get("paused"))

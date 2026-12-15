@@ -176,3 +176,39 @@ def test_tp_not_repeated(env):
         assert tr.closes == [(777, 5)]
 
     asyncio.run(go())
+
+
+def test_live_needs_arm(env):
+    from app.ctrader.trader import CTraderTrader
+
+    ex, store, tg, tr = env
+    tr.needs_arm = True
+    asyncio.run(ex.handle(_sig("entry")))
+    assert tr.orders == [] and "onay" in tg.sent[-1]
+
+    # gerçek sınıfın kuralı
+    real = CTraderTrader(Settings(execute=True, ctrader_env="live", allow_live=True, account_id=5), store)
+    real.is_live, real.trader_login = True, 5
+    assert real.needs_arm
+    store.set_armed(5)
+    assert not real.needs_arm
+    store.set_armed(None)  # acil durdurma
+    assert real.needs_arm
+    real.is_live = False
+    assert real.needs_arm  # demo da durur
+
+
+def test_live_requires_account_id(tmp_path):
+    import pytest as _pt
+
+    from app.ctrader.trader import CTraderTrader, NeedsAuth
+
+    class A:
+        def __init__(self, cid, login, live):
+            self.ctidTraderAccountId, self.traderLogin, self.isLive = cid, login, live
+
+    t = CTraderTrader(Settings(execute=True, ctrader_env="live", allow_live=True), Store(str(tmp_path)))
+    with _pt.raises(NeedsAuth):
+        t._pick_account([A(1, 111, True)])
+    t.s.account_id = 111
+    assert t._pick_account([A(1, 111, True), A(2, 222, False)]).ctidTraderAccountId == 1

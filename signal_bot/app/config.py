@@ -83,6 +83,8 @@ class Settings:
             out.append("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID eksik: Telegram mesajı gönderilmez.")
         if self.execute and not self.ctrader_ready:
             out.append("EXECUTE açık ama CTRADER_CLIENT_ID / CTRADER_CLIENT_SECRET eksik: işlem açılmaz.")
+        if self.ctrader_env == "live" and not self.account_id:
+            out.append("CTRADER_ENV=live ama CTRADER_ACCOUNT_ID yok: canlı hesap numarası girilmeden işlem açılmaz.")
         if self.ctrader_env == "live" and not self.allow_live:
             out.append("CTRADER_ENV=live ama CTRADER_ALLOW_LIVE açık değil: canlı hesapta işlem açılmaz.")
         return out

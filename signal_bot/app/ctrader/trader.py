@@ -171,16 +171,35 @@ class CTraderTrader:
         self._auth_warned = False
         self.status = f"bağlı ({'CANLI' if self.is_live else 'DEMO'} {self.trader_login or self.account_id})"
         log.info("cTrader hazır: %s", self.status)
+        if self.needs_arm and self.notify:
+            try:
+                bal = f"{await self.balance():,.2f}"
+            except Exception:  # noqa: BLE001
+                bal = "?"
+            await self.notify(f"🔐 CANLI cTrader hesabı bağlandı: {self.trader_login} • bakiye {bal}\n"
+                              "İlk işlemden önce onay gerekir: tarayıcıda "
+                              "/ctrader/arm/&lt;WEBHOOK_TOKEN&gt; adresini açın. "
+                              "Onay gelene kadar sinyaller yalnız Telegram'a gider.")
+
+    @property
+    def needs_arm(self) -> bool:
+        """Durdurulduysa ya da canlı hesap numarası onaylanmadıysa yeni işlem açılmaz."""
+        if self.store.paused:
+            return True
+        return bool(self.is_live and self.store.armed_login != self.trader_login)
 
     def _pick_account(self, accounts: list[Any]) -> Any:
         want_live = self.s.ctrader_env == "live"
+        if want_live and not self.s.account_id:
+            logins = ", ".join(f"{a.traderLogin}({'canlı' if a.isLive else 'demo'})" for a in accounts)
+            raise NeedsAuth(f"canlı modda CTRADER_ACCOUNT_ID zorunlu. Hesaplar: {logins}")
         if self.s.account_id:
             match = [a for a in accounts if self.s.account_id in (int(a.ctidTraderAccountId), int(a.traderLogin))]
             if not match:
                 raise NeedsAuth(f"CTRADER_ACCOUNT_ID {self.s.account_id} bu token'da yok")
             acc = match[0]
         else:
-            same_env = [a for a in accounts if bool(a.isLive) == want_live]
+            same_env = [a for a in accounts if bool(a.isLive) == want_live]  # yalnız demo
             if len(same_env) != 1:
                 logins = ", ".join(f"{a.traderLogin}({'canlı' if a.isLive else 'demo'})" for a in accounts)
                 raise NeedsAuth(f"hesap seçilemedi; CTRADER_ACCOUNT_ID girin. Hesaplar: {logins}")
