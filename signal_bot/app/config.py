@@ -10,6 +10,15 @@ def _str(name: str, default: str = "") -> str:
     return (os.getenv(name) or default).strip()
 
 
+PLACEHOLDER = "BURAYA_YAPISTIR"
+
+
+def _secret(name: str) -> str:
+    """Kullanıcının dolduracağı yer tutucu değer ("BURAYA_YAPISTIR") boş sayılır."""
+    v = _str(name)
+    return "" if v.upper().startswith("BURAYA") else v
+
+
 def _bool(name: str, default: bool = False) -> bool:
     raw = os.getenv(name)
     if raw is None or raw.strip() == "":
@@ -114,8 +123,8 @@ def load_settings() -> Settings:
         execute=_bool("EXECUTE", False),
         ctrader_env="live" if env == "live" else "demo",
         allow_live=_bool("CTRADER_ALLOW_LIVE", False),
-        client_id=_str("CTRADER_CLIENT_ID"),
-        client_secret=_str("CTRADER_CLIENT_SECRET"),
+        client_id=_secret("CTRADER_CLIENT_ID"),
+        client_secret=_secret("CTRADER_CLIENT_SECRET"),
         access_token=_str("CTRADER_ACCESS_TOKEN"),
         refresh_token=_str("CTRADER_REFRESH_TOKEN"),
         account_id=int(acc) if acc else None,
