@@ -7,3 +7,11 @@ Analiz kuralları E8 hafızasında (btc-protokol). Bu depo hesap dosyalarını t
 - `sinyaller.csv` — her analizin puanı, kararı ve planı (kalibrasyon için).
 
 İşlem açmaz. Yeni pozisyon yalnız kullanıcının "aç" komutuyla.
+
+## IMPERION X Pro 3.3 sinyal servisi
+
+- `pine/IMPERION_X_Pro33.pine`: TradingView göstergesi (Pine v6).
+- `signal_bot/`: Railway'de çalışan servis.
+  - Göstergenin JSON alarmlarını alır ve Telegram'a sinyal, TP ve kapanış mesajı gönderir.
+  - cTrader emir iletimi varsayılan olarak kapalıdır (`EXECUTE=false`). Ancak kullanıcı açarsa çalışır; yalnız demo hesapta ve risk sınırlarıyla.
+  - Kurulum: [`signal_bot/README.md`](signal_bot/README.md).
