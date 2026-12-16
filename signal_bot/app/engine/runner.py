@@ -136,8 +136,11 @@ class Engine:
             sig = Signal(event=e.kind, id=f"{s.name}-60-{e.plan_t}", symbol=f"CTRADER:{s.name}", tf="60",
                          direction=e.dir, model=model_name(self.p.exit_model), setup=e.setup, regime=e.regime,
                          score=e.score, data=e.data, entry=e.entry, sl=e.sl, tp1=e.tp1, tp2=e.tp2, tp3=e.tp3,
-                         remaining=e.remaining, reason=e.reason, r_gross=e.r_gross, time=e.t_close, version="py-3.3",
-                         native=True)
+                         remaining=e.remaining, reason=e.reason, r_gross=e.r_gross, time=e.t_close, version="py-3.4",
+                         native=True, stage=e.stage, plan_time=e.plan_t * 1000, hits=e.hits, reached=e.reached,
+                         gap_fill=e.gap_fill, ambiguous=e.ambiguous, tags=e.tags, trend_age=e.trend_age,
+                         trend_med=e.trend_med, dvol=e.dvol, cand_n=e.cand_n, src_bar=e.src_bar, src_20=e.src_20,
+                         delta_bypass=e.delta_bypass)
             out.append(sig)
             await self.enqueue(sig)
         log.info("%s: %d mum, son kapanış %s, olay %d", s.name, len(h1), res.last.get("close"), len(out))

@@ -13,8 +13,10 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from . import audit as audit_mod
 from .config import load_settings
 from .executor import Executor
+from .journal import Journal
 from .signals import SignalError, parse_alert
 from .store import Store
 from .telegram import Telegram
@@ -35,7 +37,8 @@ if settings.execute or settings.engine:
     from .ctrader.trader import CTraderTrader
 
     trader = CTraderTrader(settings, store, notify=telegram.send)
-executor = Executor(settings, store, telegram, trader)
+journal = Journal(settings.data_dir)
+executor = Executor(settings, store, telegram, trader, journal)
 engine = None
 if settings.engine and trader is not None:
     from .engine.indicator import Params
@@ -97,6 +100,37 @@ async def webhook(token: str, request: Request) -> JSONResponse:
     # TradingView birkaç saniye içinde yanıt bekler: işlem kuyrukta yapılır
     await executor.queue.put(sig)
     return JSONResponse({"ok": True, "queued": sig.key})
+
+
+@app.post("/paper/{token}")
+async def paper(token: str, request: Request) -> JSONResponse:
+    """Kâğıt alarm: TradingView JSON alarmı yalnız deftere yazılır (Telegram yok, emir yok).
+
+    Motorun işlem yaptığı sembollerde TradingView alarmını /webhook yerine buraya bağlayın: çift işlem olmaz,
+    /audit eşleşme denetimi iki kaynağı karşılaştırır.
+    """
+    _check(token)
+    body = await request.body()
+    if len(body) > 16_384:
+        raise HTTPException(status_code=413)
+    try:
+        sig = parse_alert(body)
+    except SignalError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    key = "paper|" + sig.key
+    if sig.event != "test" and not store.seen(key):
+        store.mark(key)
+        journal.add(sig, "paper")
+    return JSONResponse({"ok": True, "paper": sig.key})
+
+
+@app.get("/audit/{token}")
+async def audit_view(token: str, min_plans: int = audit_mod.MIN_PLANS) -> dict:
+    """Alarm eşleşme denetimi: plan bütünlüğü ve TradingView ↔ motor eşleşmesi (en az 30 tamamlanmış plan)."""
+    _check(token)
+    rep = audit_mod.audit(list(journal), settings.symbol_map, max(1, min(500, min_plans)))
+    rep["summary"] = audit_mod.summary(rep)
+    return rep
 
 
 @app.get("/status/{token}")

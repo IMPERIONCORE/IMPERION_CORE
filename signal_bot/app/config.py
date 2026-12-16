@@ -139,7 +139,7 @@ def load_settings() -> Settings:
         data_dir=data_dir,
         engine=_bool("ENGINE", True),
         engine_symbols=_str("ENGINE_SYMBOLS", "BITCOIN:crypto,XAUUSD:other,#USNDAQ100:nas"),
-        exit_model=(_str("EXIT_MODEL", "A")[:1].upper() if _str("EXIT_MODEL", "A")[:1].upper() in "ABCD" else "A"),
+        exit_model=(_str("EXIT_MODEL", "A")[:1].upper() if _str("EXIT_MODEL", "A")[:1].upper() in "ABCDE" else "A"),
         engine_window=max(300, _int("ENGINE_WINDOW", 2000)),
         session_filter=_bool("SESSION_FILTER", True),
     )

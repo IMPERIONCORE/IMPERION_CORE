@@ -1,6 +1,8 @@
 """Alarm -> Telegram + cTrader akışı.
 
 entry: Telegram sinyali; EXECUTE açıksa risk kontrolü, hacim hesabı ve piyasa emri (SL + TP3).
+open: (3.4) giriş kesinleşti (sonraki açılış). Emir zaten dolum fiyatındadır ve SL / TP dolumdan R mesafesiyle
+      verildiği için değişiklik gerekmez; yalnız Telegram bilgisi.
 tp1/tp2: Telegram; modele göre kısmi kapanış (C 33/33, D 25/25) ve stop güncellemesi
          (göstergenin bildirdiği yeni stop, TradingView ile cTrader fiyat farkı kadar kaydırılarak).
 exit: Telegram sonucu; pozisyon hâlâ açıksa kalan kapatılır.
@@ -17,6 +19,7 @@ from typing import Any
 
 from . import telegram as tg
 from .config import Settings
+from .journal import Journal
 from .ctrader.client import CTraderError
 from .risk import PARTIALS, check_new_trade, partial_volume, relative_points, round_price, volume_for_risk
 from .signals import Signal
@@ -26,9 +29,11 @@ log = logging.getLogger("executor")
 
 
 class Executor:
-    def __init__(self, settings: Settings, store: Store, telegram: tg.Telegram, trader: Any | None):
+    def __init__(self, settings: Settings, store: Store, telegram: tg.Telegram, trader: Any | None,
+                 journal: Journal | None = None):
         self.s = settings
         self.store = store
+        self.journal = journal
         self.tg = telegram
         self.trader = trader
         self.queue: asyncio.Queue[Signal] = asyncio.Queue()
@@ -59,11 +64,19 @@ class Executor:
             log.info("Tekrarlanan alarm atlandı: %s", sig.key)
             return "tekrar"
         self.store.mark(sig.key)
+        if self.journal is not None:
+            self.journal.add(sig, "engine" if sig.native else "tv")
         if self.s.allowed_tf and sig.tf not in self.s.allowed_tf:
             log.info("Periyot izinli değil (%s): %s", sig.tf, sig.key)
             return "periyot"
         if sig.event == "entry":
             return await self._entry(sig)
+        if sig.event == "open":
+            info = self.store.positions.get(sig.id)
+            note = ("\nℹ️ cTrader pozisyonu dolum fiyatında; SL / TP dolumdan aynı R mesafesinde." if info is not None
+                    else "")
+            await self.tg.send(tg.format_open(sig) + note)
+            return "open"
         if sig.event in ("tp1", "tp2"):
             return await self._target(sig)
         return await self._exit(sig)

@@ -44,7 +44,7 @@ def partial_volume(initial: int, fraction: float, remaining: int, step: int, min
 
 
 # Modellere göre TP1 / TP2'de kapatılan pay (göstergedeki mF1 / mF2 ile aynı)
-PARTIALS = {"A": (0.0, 0.0), "B": (0.0, 0.0), "C": (0.33, 0.33), "D": (0.25, 0.25)}
+PARTIALS = {"A": (0.0, 0.0), "B": (0.0, 0.0), "C": (0.33, 0.33), "D": (0.25, 0.25), "E": (0.25, 0.25)}
 
 
 @dataclass

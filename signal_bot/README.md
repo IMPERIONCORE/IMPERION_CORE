@@ -1,8 +1,9 @@
-# IMPERION X Pro 3.3: Telegram + cTrader sinyal servisi
+# IMPERION X Pro 3.4: Telegram + cTrader sinyal servisi
 
 Railway üzerinde çalışan küçük bir web servisi. **TradingView gerekmez.**
 
-1. **Motor** (`app/engine/`): IMPERION X Pro 3.3'ün sinyal motorunun Python sürümü.
+1. **Motor** (`app/engine/`): IMPERION X Pro 3.4'ün sinyal motorunun Python sürümü
+   (varsayılan ayarlarla sinyalleri 3.3 ile birebir aynı; `tests/test_engine34.py` denetler).
    Her saat başı cTrader'dan son mumları alır (1 saatlik grafik; 5 dk delta, 4S/1G/1H trend oyları)
    ve kapanan mumda gösterge ne yapacaksa onu üretir: giriş, TP1, TP2, kapanış.
    Varsayılan semboller: `BITCOIN`, `XAUUSD`, `#USNDAQ100` (FxPro adları).
@@ -13,16 +14,17 @@ Railway üzerinde çalışan küçük bir web servisi. **TradingView gerekmez.**
    - Plan bitince kalan kapatılır.
 
 ```
-cTrader mumları ──▶ Motor (Pro 3.3, Python) ──▶ Telegram
+cTrader mumları ──▶ Motor (Pro 3.4, Python) ──▶ Telegram
                           └──────▶ cTrader Open API (TLS 5035): emir aç / kısmi kapat / kapat
 TradingView JSON alarmı (isteğe bağlı) ──webhook──┘
+TradingView 3.4 alarmı ──/paper──▶ günlük (journal.jsonl) ──▶ /audit: TV ↔ motor eşleşmesi
 ```
 
 Motor ile gösterge aynı kuralları uygular ama birebir aynı sinyali vermeyebilir:
 - Veri cTrader'ın (FxPro) fiyatı ve **tick hacmi**dir; TradingView'deki borsa hacmi değildir.
 - Delta, 5 dakikalık mumların yönü × tick hacmiyle hesaplanır (veri sınıfı B/C). Footprint yok.
 - Günlük/haftalık mum sınırları aracı kurumun sunucu saatine göredir.
-Pine kodu: [`../pine/IMPERION_X_Pro33.pine`](../pine/IMPERION_X_Pro33.pine).
+Pine kodu: [`../pine/IMPERION_X_Pro34.pine`](../pine/IMPERION_X_Pro34.pine) (değişiklikler: [`../pine/README.md`](../pine/README.md)).
 
 ## Güvenlik kuralları
 
@@ -92,7 +94,7 @@ Varsayılanlar hazırdır; değiştirmek isterseniz Railway → Variables:
 |---|---|---|
 | `ENGINE` | `true` | Motoru açar. cTrader bağlantısı (bölüm 4) gerekir. |
 | `ENGINE_SYMBOLS` | `BITCOIN:crypto,XAUUSD:other,#USNDAQ100:nas` | cTrader sembol adı ve seans kuralı (`crypto` UTC 07–17, `nas` New York 09–16, `other` Londra 07–12 / New York 08–17). |
-| `EXIT_MODEL` | `A` | Çıkış modeli (A/B/C/D), göstergedeki gibi. |
+| `EXIT_MODEL` | `A` | Çıkış modeli (A/B/C/D/E), göstergedeki gibi. E deneydir (araştırma kararı: ERTELE). |
 | `SESSION_FILTER` | `true` | Seans dışında yeni sinyal yok. |
 | `ENGINE_WINDOW` | `2000` | Her saat baştan hesaplanan 1 saatlik mum sayısı. |
 
@@ -103,10 +105,10 @@ Varsayılanlar hazırdır; değiştirmek isterseniz Railway → Variables:
 
 ## 3b) TradingView alarmı (isteğe bağlı)
 
-1. Grafikte **IMPERION X Pro 3.3** → Ayarlar → *9 Performans, maliyet ve ölçüm (Pro)* grubu.
+1. Grafikte **IMPERION X Pro 3.4** → Ayarlar → *9 Performans, maliyet ve ölçüm (Pro)* grubu.
    - **Alarm mesaj biçimi = JSON**.
-   - Gösterge giriş, TP1, TP2 ve plan kapanışı için ayrı JSON mesajı gönderir.
-   - Aynı gruptaki **Grafikteki planın çıkış modeli** (A/B/C/D), cTrader'daki kısmi kapanışı da belirler.
+   - Gösterge giriş, açılış (kesin seviyeler), TP1, TP2 ve plan kapanışı için ayrı JSON mesajı gönderir.
+   - Aynı gruptaki **Grafikteki planın çıkış modeli** (A–E), cTrader'daki kısmi kapanışı da belirler.
 2. **Alarm oluştur**:
    - Koşul: `IMPERION X Pro` (gösterge adı) → **Any alert() function call** (Herhangi bir alert() çağrısı).
    - Süre: açık uçlu.
@@ -166,14 +168,28 @@ TradingView fiyatı (ör. Binance BTCUSDT) broker fiyatından farklı olabilir. 
 |---|---|---|---|
 | A, B | kapanış yok | kapanış yok | TP3 / plan çıkışı |
 | C | %33 | %33 | %34 |
-| D | %25 | %25 | %50 |
+| D, E | %25 | %25 | %50 |
+
+### Alarm olayları (JSON `event`)
+
+| Olay | Ne zaman | Not |
+|---|---|---|
+| `entry` | Sinyal mumu kapanışı | `stage:"provisional"`: seviyeler sonraki açılışa göre kayacak. 3.3 alarmında `stage` yoktur. |
+| `open` | Sonraki mumun ilk tiki | `stage:"final"`, aynı `id`, kesin giriş / stop / hedefler. Servis Telegram'a not düşer; işlem `entry` ile açılmıştır. |
+| `tp1`, `tp2` | Hedef | Aynı mumda birden çok hedef tek kayıttır: `hits:"tp1,tp2"`. |
+| `exit` | Plan biter | `reason`, `hits`, `gap_fill` (açılış stopun ötesinde), `ambiguous` (aynı mumda stop ve hedef). |
+
+3.4 ek alanları: `plan_time`, `seq`, `src_bar` / `src_20` / `src_prof` (`fp`, `sub`, `clv`, `none`),
+`delta_bypass`, `tags` (`wick`, `retest`, `double`, `fvg_touch`), `trend_age`, `trend_med`, `dvol`, `cand_n`.
 
 ## Uç noktalar
 
 | Yol | Açıklama |
 |---|---|
 | `GET /health` | sağlık kontrolü (gizli bilgi yok) |
-| `POST /webhook/<token>` | TradingView alarmı |
+| `POST /webhook/<token>` | TradingView alarmı (işlem açabilir) |
+| `POST /paper/<token>` | TradingView alarmı, **yalnız günlüğe**: işlem yok, Telegram yok |
+| `GET /audit/<token>?min_plans=30` | günlük denetimi: eksik / çift kayıt, TV ↔ motor eşleşmesi; DURDUR / BEKLE / GEÇTİ |
 | `GET /status/<token>` | açık planlar, günlük durum, son sonuç |
 | `GET /ctrader/login/<token>` | cTrader yetkilendirme (10 dk pencere) |
 | `GET /ctrader/arm/<token>` | bağlı hesabı onayla, işlemleri başlat |
@@ -191,6 +207,17 @@ curl -X POST "https://<alan-adınız>/webhook/<WEBHOOK_TOKEN>" -d '{"id":"t","ev
 ```bash
 cd signal_bot && pip install -r requirements.txt pytest pytest-asyncio && pytest
 ```
+
+## Günlük ve denetim
+
+- Servis işlediği her olayı `DATA_DIR/journal.jsonl` dosyasına yazar (kaynak: `engine`, `tv`, `paper`).
+  8 MB'ı geçince eski yarısı silinir.
+- Karşılaştırma için TradingView alarmını `/paper/<token>`'a kurun (aynı sembolde `/webhook` çift işlem açar).
+- 30 tamamlanmış planı bekleyin, sonra `/audit/<token>`:
+  - **DURDUR**: kayıt sorunu ya da eşleşmeyen sinyal var; ayrıntı raporda.
+  - **BEKLE (n/30)**: henüz yeterli plan yok.
+  - **GEÇTİ**: kayıtlar temiz.
+- Yerel denetim ve deneyler: [`research/README.md`](research/README.md).
 
 ## Notlar ve sınırlar
 
