@@ -1935,7 +1935,7 @@ f_hLevel(int x1, int x2, float y, color c, string st, string tag, array<float> p
     array.push(ts, tag + "  " + str.tostring(y, format.mintick))
     array.push(cs, c)
 
-if barstate.islast
+f_drawBase() =>
     while array.size(drawFills) > 0
         linefill.delete(array.pop(drawFills))
     while array.size(drawLines) > 0
@@ -1962,151 +1962,168 @@ if barstate.islast
             array.push(drawFills, linefill.new(eLine, sLine, color.new(slCol, planFill)))
         array.push(drawFills, linefill.new(eLine, t3Line, color.new(tpCol, planFill)))
 
+    true
+f_drawHtfA() =>
+    float Op = profOpen
+    float Cl = close
+    color barCol = Cl >= Op ? htfBull : htfBear
+    // Klasik yerleşim: [kapanmış mumlar (isteğe bağlı)] [← profil] [canlı mum] [seviye yazıları]
+    int nShow = math.min(htfCount - 1, array.size(cO))
+    int xBase = bar_index + htfOffset + nShow * 6
+    int indx = xBase + profWidth
+    int xLive = indx + 5
+    int xEnd = xLive
+    string cName = htf == "D" ? "Bugün" : htf == "W" ? "Bu hafta" : "Bu ay"
+    string pName = htf == "D" ? "Dün" : htf == "W" ? "Geçen hafta" : "Geçen ay"
+    string oName = htf == "D" ? "Günlük açılış" : htf == "W" ? "Haftalık açılış" : "Aylık açılış"
+
+    // Kapanmış önceki dönem mumları (varsayılan kapalı)
+    if nShow > 0
+        for j = 1 to nShow
+            int ix = array.size(cO) - j
+            float o2 = array.get(cO, ix)
+            float hi2 = array.get(cH, ix)
+            float lo2 = array.get(cL, ix)
+            float c2 = array.get(cC, ix)
+            color k2 = c2 >= o2 ? htfBull : htfBear
+            int x2 = xBase - 3 - (j - 1) * 6
+            array.push(drawLines, line.new(x2, hi2, x2, lo2, color=color.new(k2, 40)))
+            array.push(drawLines, line.new(x2, c2, x2, o2, color=color.new(k2, 40), width=pastW))
+            float chg2 = o2 != 0 ? 100.0 * (c2 - o2) / o2 : 0.0
+            array.push(drawLabels, label.new(x2, lo2, (chg2 >= 0 ? "+" : "") + str.tostring(chg2, "0.0") + "%", style=label.style_label_up, color=color(na), textcolor=color.new(k2, 30), size=size.tiny, tooltip="Açılış " + str.tostring(o2, format.mintick) + "\nYüksek " + str.tostring(hi2, format.mintick) + "\nDüşük " + str.tostring(lo2, format.mintick) + "\nKapanış " + str.tostring(c2, format.mintick)))
+
+    // Profil: eskisi gibi mumun soluna doğru büyür
+    int devPocI = na
+    int devLo = na
+    int devHi = na
+    if profOK
+        [pI, vLo, vHi] = f_va(profVol, vaPct)
+        devPocI := pI
+        devLo := vLo
+        devHi := vHi
+        float vMax = array.max(profVol)
+        int bins = array.size(profVol)
+        float dMax = 0.0
+        for i = 0 to bins - 1
+            dMax := math.max(dMax, math.abs(2 * array.get(profBuy, i) - array.get(profVol, i)))
+        for i = 0 to bins - 1
+            float bot = profMn + profStep * i
+            float top = bot + profStep
+            float vi = array.get(profVol, i)
+            float bi = array.get(profBuy, i)
+            if profMode == "Delta"
+                float di = 2 * bi - vi
+                int w = dMax > 0 ? int(math.round(math.abs(di) / dMax * profWidth)) : 0
+                if w > 0
+                    color dc = di >= 0 ? htfBull : htfBear
+                    array.push(drawBoxes, box.new(indx - w, top, indx, bot, border_color=chartBG, border_width=1, bgcolor=color.from_gradient(w, 0, profWidth, color.new(dc, profTransp), dc)))
+            else
+                int w = int(math.round(vi / vMax * profWidth))
+                if w > 0
+                    if profMode == "Toplam"
+                        color bc = color.from_gradient(w, 0, profWidth, color.new(barCol, profTransp), barCol)
+                        array.push(drawBoxes, box.new(indx - w, top, indx, bot, border_color=chartBG, border_width=1, bgcolor=bc))
+                    else
+                        // Satış payı mumun yanında, alış payı dışta
+                        int ws = vi > 0 ? int(math.round(w * (vi - bi) / vi)) : 0
+                        if ws > 0
+                            array.push(drawBoxes, box.new(indx - ws, top, indx, bot, border_color=chartBG, border_width=1, bgcolor=color.from_gradient(w, 0, profWidth, color.new(htfBear, profTransp), htfBear)))
+                        if w - ws > 0
+                            array.push(drawBoxes, box.new(indx - w, top, indx - ws, bot, border_color=chartBG, border_width=1, bgcolor=color.from_gradient(w, 0, profWidth, color.new(htfBull, profTransp), htfBull)))
+
+    // Canlı (oluşan) mum: klasik görünüm
+    array.push(drawLines, line.new(xLive, candHi, xLive, candLo, color=barCol, width=wickW))
+    array.push(drawLines, line.new(xLive, Cl, xLive, Op, color=barCol, width=candW))
+    float chgL = Op != 0 ? 100.0 * (Cl - Op) / Op : 0.0
+    string srcTxt = fpNShow > 0 ? "Profil verisi: gerçek footprint (" + str.tostring(fpNShow) + " / " + str.tostring(fpAllShow) + " mum)" + (fpNShow < fpAllShow ? ", kalan mumlarda tahmin" : "") + (merged ? " • önceki dönemle birleşik" : "") : fpUse ? "Profil verisi: footprint yok, mum içi veri / tahmin" : "Profil verisi: mum içi veri / tahmin"
+    if showInfo
+        array.push(drawLabels, label.new(xLive, candHi, (chgL >= 0 ? "+" : "") + str.tostring(chgL, "0.0") + "%" + (htfLeft != "" ? "  " + tSym + htfLeft : ""), style=label.style_label_down, color=color(na), textcolor=color.new(barCol, 10), size=infoSize, tooltip=htfTitle + " mum • açılışa göre değişim • kapanışa kalan süre\n" + srcTxt))
+    // Ortalama aralığa göre beklenen uzantı (isteğe bağlı)
+    if drawAvgRng and avgRng > 0
+        float upT = candLo + avgRng
+        float dnT = candHi - avgRng
+        if upT > candHi
+            array.push(drawLines, line.new(xLive, candHi, xLive, upT, color=color.new(ink, 60), style=line.style_dotted))
+        if dnT < candLo
+            array.push(drawLines, line.new(xLive, candLo, xLive, dnT, color=color.new(ink, 60), style=line.style_dotted))
+
+    if htfLevels
+        array.push(drawLabels, label.new(xLive, candLo, "Düşük: " + str.tostring(candLo, format.mintick), style=label.style_label_up, color=color(na), textcolor=ink, size=size.small))
+        array.push(drawLines, line.new(candStart, candHi, xLive, candHi, color=barCol, style=f_lst(hlSt)))
+        array.push(drawLines, line.new(candStart, candLo, xLive, candLo, color=barCol, style=f_lst(hlSt)))
+        array.push(drawLines, line.new(candStart, Cl, xLive, Cl, color=color.new(barCol, 40), style=f_lst(clSt)))
+
+    // Seviyeler: çizgi dönem başından profile, yazı en sağa; yakın seviyelerin yazıları birleştirilir
+    [devPocI, devLo, devHi]
+f_drawHtfB(int devPocI, int devLo, int devHi) =>
+    int nShow = math.min(htfCount - 1, array.size(cO))
+    int xBase = bar_index + htfOffset + nShow * 6
+    int indx = xBase + profWidth
+    int xLive = indx + 5
+    int xEnd = xLive
+    string cName = htf == "D" ? "Bugün" : htf == "W" ? "Bu hafta" : "Bu ay"
+    string pName = htf == "D" ? "Dün" : htf == "W" ? "Geçen hafta" : "Geçen ay"
+    string oName = htf == "D" ? "Günlük açılış" : htf == "W" ? "Haftalık açılış" : "Aylık açılış"
+    array<float> lvP = array.new<float>()
+    array<string> lvT = array.new<string>()
+    array<color> lvC = array.new<color>()
+    if showOpenLn
+        f_hLevel(candStart, xEnd, profOpen, openCustom ? openColIn : ink, f_lst(openSt), oName, lvP, lvT, lvC)
+        line.set_width(array.last(drawLines), openW)
+    if showDevLv and not na(devPocI)
+        f_hLevel(candStart, xEnd, profMn + profStep * (devPocI + 0.5), devCol, line.style_solid, cName + " POC", lvP, lvT, lvC)
+        f_hLevel(candStart, xEnd, profMn + profStep * (devHi + 1), color.new(devCol, 30), line.style_dashed, cName + " VAH", lvP, lvT, lvC)
+        f_hLevel(candStart, xEnd, profMn + profStep * devLo, color.new(devCol, 30), line.style_dashed, cName + " VAL", lvP, lvT, lvC)
+    if showVwapH and not na(htfVwap)
+        f_hLevel(bar_index, xEnd, htfVwap, vwapCol, line.style_solid, cName + " VWAP", lvP, lvT, lvC)
+    if drawAvgRng and avgRng > 0
+        if candLo + avgRng > candHi
+            f_hLevel(bar_index, xEnd, candLo + avgRng, color.new(ink, 40), line.style_dotted, rngName + " üst hedef", lvP, lvT, lvC)
+        if candHi - avgRng < candLo
+            f_hLevel(bar_index, xEnd, candHi - avgRng, color.new(ink, 40), line.style_dotted, rngName + " alt hedef", lvP, lvT, lvC)
+    if showPrevLv and not na(pvPoc)
+        f_hLevel(candStart, xEnd, pvPoc, prevCol, line.style_solid, pName + " POC" + (virgin ? " (dokunulmadı)" : ""), lvP, lvT, lvC)
+        f_hLevel(candStart, xEnd, pvVah, color.new(prevCol, 25), line.style_dashed, pName + " VAH", lvP, lvT, lvC)
+        f_hLevel(candStart, xEnd, pvVal, color.new(prevCol, 25), line.style_dashed, pName + " VAL", lvP, lvT, lvC)
+        f_hLevel(candStart, xEnd, pvHi, color.new(prevCol, 50), line.style_dotted, pName + " yüksek", lvP, lvT, lvC)
+        f_hLevel(candStart, xEnd, pvLo, color.new(prevCol, 50), line.style_dotted, pName + " düşük", lvP, lvT, lvC)
+    if not na(pvVw)
+        f_hLevel(candStart, xEnd, pvVw, color.new(vwapCol, 30), line.style_dashed, pName + " VWAP", lvP, lvT, lvC)
+    int nL = array.size(lvP)
+    if nL > 0
+        array<int> ord = array.sort_indices(lvP, order.descending)
+        float gapL = math.max(nz(atr, 0.0) * 0.6, nz(visRng, 0.0) * 0.03)
+        string grpTxt = ""
+        float grpTop = na
+        float grpBot = na
+        color grpCol = color(na)
+        for j = 0 to nL - 1
+            int ix = array.get(ord, j)
+            float y = array.get(lvP, ix)
+            if grpTxt != "" and grpBot - y < gapL
+                grpTxt := grpTxt + "\n" + array.get(lvT, ix)
+                grpBot := y
+            else
+                if grpTxt != ""
+                    array.push(drawLabels, label.new(xEnd, (grpTop + grpBot) / 2, grpTxt, style=label.style_label_left, color=color(na), textcolor=grpCol, size=size.small, textalign=text.align_left))
+                grpTxt := array.get(lvT, ix)
+                grpTop := y
+                grpBot := y
+                grpCol := array.get(lvC, ix)
+        array.push(drawLabels, label.new(xEnd, (grpTop + grpBot) / 2, grpTxt, style=label.style_label_left, color=color(na), textcolor=grpCol, size=size.small, textalign=text.align_left))
+    true
+if barstate.islast
+    f_drawBase()
     if showHtf and not na(candHi) and not na(profOpen)
-        float Op = profOpen
-        float Cl = close
-        color barCol = Cl >= Op ? htfBull : htfBear
-        // Klasik yerleşim: [kapanmış mumlar (isteğe bağlı)] [← profil] [canlı mum] [seviye yazıları]
-        int nShow = math.min(htfCount - 1, array.size(cO))
-        int xBase = bar_index + htfOffset + nShow * 6
-        int indx = xBase + profWidth
-        int xLive = indx + 5
-        int xEnd = xLive
-        string cName = htf == "D" ? "Bugün" : htf == "W" ? "Bu hafta" : "Bu ay"
-        string pName = htf == "D" ? "Dün" : htf == "W" ? "Geçen hafta" : "Geçen ay"
-        string oName = htf == "D" ? "Günlük açılış" : htf == "W" ? "Haftalık açılış" : "Aylık açılış"
-
-        // Kapanmış önceki dönem mumları (varsayılan kapalı)
-        if nShow > 0
-            for j = 1 to nShow
-                int ix = array.size(cO) - j
-                float o2 = array.get(cO, ix)
-                float hi2 = array.get(cH, ix)
-                float lo2 = array.get(cL, ix)
-                float c2 = array.get(cC, ix)
-                color k2 = c2 >= o2 ? htfBull : htfBear
-                int x2 = xBase - 3 - (j - 1) * 6
-                array.push(drawLines, line.new(x2, hi2, x2, lo2, color=color.new(k2, 40)))
-                array.push(drawLines, line.new(x2, c2, x2, o2, color=color.new(k2, 40), width=pastW))
-                float chg2 = o2 != 0 ? 100.0 * (c2 - o2) / o2 : 0.0
-                array.push(drawLabels, label.new(x2, lo2, (chg2 >= 0 ? "+" : "") + str.tostring(chg2, "0.0") + "%", style=label.style_label_up, color=color(na), textcolor=color.new(k2, 30), size=size.tiny, tooltip="Açılış " + str.tostring(o2, format.mintick) + "\nYüksek " + str.tostring(hi2, format.mintick) + "\nDüşük " + str.tostring(lo2, format.mintick) + "\nKapanış " + str.tostring(c2, format.mintick)))
-
-        // Profil: eskisi gibi mumun soluna doğru büyür
-        int devPocI = na
-        int devLo = na
-        int devHi = na
-        if profOK
-            [pI, vLo, vHi] = f_va(profVol, vaPct)
-            devPocI := pI
-            devLo := vLo
-            devHi := vHi
-            float vMax = array.max(profVol)
-            int bins = array.size(profVol)
-            float dMax = 0.0
-            for i = 0 to bins - 1
-                dMax := math.max(dMax, math.abs(2 * array.get(profBuy, i) - array.get(profVol, i)))
-            for i = 0 to bins - 1
-                float bot = profMn + profStep * i
-                float top = bot + profStep
-                float vi = array.get(profVol, i)
-                float bi = array.get(profBuy, i)
-                if profMode == "Delta"
-                    float di = 2 * bi - vi
-                    int w = dMax > 0 ? int(math.round(math.abs(di) / dMax * profWidth)) : 0
-                    if w > 0
-                        color dc = di >= 0 ? htfBull : htfBear
-                        array.push(drawBoxes, box.new(indx - w, top, indx, bot, border_color=chartBG, border_width=1, bgcolor=color.from_gradient(w, 0, profWidth, color.new(dc, profTransp), dc)))
-                else
-                    int w = int(math.round(vi / vMax * profWidth))
-                    if w > 0
-                        if profMode == "Toplam"
-                            color bc = color.from_gradient(w, 0, profWidth, color.new(barCol, profTransp), barCol)
-                            array.push(drawBoxes, box.new(indx - w, top, indx, bot, border_color=chartBG, border_width=1, bgcolor=bc))
-                        else
-                            // Satış payı mumun yanında, alış payı dışta
-                            int ws = vi > 0 ? int(math.round(w * (vi - bi) / vi)) : 0
-                            if ws > 0
-                                array.push(drawBoxes, box.new(indx - ws, top, indx, bot, border_color=chartBG, border_width=1, bgcolor=color.from_gradient(w, 0, profWidth, color.new(htfBear, profTransp), htfBear)))
-                            if w - ws > 0
-                                array.push(drawBoxes, box.new(indx - w, top, indx - ws, bot, border_color=chartBG, border_width=1, bgcolor=color.from_gradient(w, 0, profWidth, color.new(htfBull, profTransp), htfBull)))
-
-        // Canlı (oluşan) mum: klasik görünüm
-        array.push(drawLines, line.new(xLive, candHi, xLive, candLo, color=barCol, width=wickW))
-        array.push(drawLines, line.new(xLive, Cl, xLive, Op, color=barCol, width=candW))
-        float chgL = Op != 0 ? 100.0 * (Cl - Op) / Op : 0.0
-        string srcTxt = fpNShow > 0 ? "Profil verisi: gerçek footprint (" + str.tostring(fpNShow) + " / " + str.tostring(fpAllShow) + " mum)" + (fpNShow < fpAllShow ? ", kalan mumlarda tahmin" : "") + (merged ? " • önceki dönemle birleşik" : "") : fpUse ? "Profil verisi: footprint yok, mum içi veri / tahmin" : "Profil verisi: mum içi veri / tahmin"
-        if showInfo
-            array.push(drawLabels, label.new(xLive, candHi, (chgL >= 0 ? "+" : "") + str.tostring(chgL, "0.0") + "%" + (htfLeft != "" ? "  " + tSym + htfLeft : ""), style=label.style_label_down, color=color(na), textcolor=color.new(barCol, 10), size=infoSize, tooltip=htfTitle + " mum • açılışa göre değişim • kapanışa kalan süre\n" + srcTxt))
-        // Ortalama aralığa göre beklenen uzantı (isteğe bağlı)
-        if drawAvgRng and avgRng > 0
-            float upT = candLo + avgRng
-            float dnT = candHi - avgRng
-            if upT > candHi
-                array.push(drawLines, line.new(xLive, candHi, xLive, upT, color=color.new(ink, 60), style=line.style_dotted))
-            if dnT < candLo
-                array.push(drawLines, line.new(xLive, candLo, xLive, dnT, color=color.new(ink, 60), style=line.style_dotted))
-
-        if htfLevels
-            array.push(drawLabels, label.new(xLive, candLo, "Düşük: " + str.tostring(candLo, format.mintick), style=label.style_label_up, color=color(na), textcolor=ink, size=size.small))
-            array.push(drawLines, line.new(candStart, candHi, xLive, candHi, color=barCol, style=f_lst(hlSt)))
-            array.push(drawLines, line.new(candStart, candLo, xLive, candLo, color=barCol, style=f_lst(hlSt)))
-            array.push(drawLines, line.new(candStart, Cl, xLive, Cl, color=color.new(barCol, 40), style=f_lst(clSt)))
-
-        // Seviyeler: çizgi dönem başından profile, yazı en sağa; yakın seviyelerin yazıları birleştirilir
-        array<float> lvP = array.new<float>()
-        array<string> lvT = array.new<string>()
-        array<color> lvC = array.new<color>()
-        if showOpenLn
-            f_hLevel(candStart, xEnd, profOpen, openCustom ? openColIn : ink, f_lst(openSt), oName, lvP, lvT, lvC)
-            line.set_width(array.last(drawLines), openW)
-        if showDevLv and not na(devPocI)
-            f_hLevel(candStart, xEnd, profMn + profStep * (devPocI + 0.5), devCol, line.style_solid, cName + " POC", lvP, lvT, lvC)
-            f_hLevel(candStart, xEnd, profMn + profStep * (devHi + 1), color.new(devCol, 30), line.style_dashed, cName + " VAH", lvP, lvT, lvC)
-            f_hLevel(candStart, xEnd, profMn + profStep * devLo, color.new(devCol, 30), line.style_dashed, cName + " VAL", lvP, lvT, lvC)
-        if showVwapH and not na(htfVwap)
-            f_hLevel(bar_index, xEnd, htfVwap, vwapCol, line.style_solid, cName + " VWAP", lvP, lvT, lvC)
-        if drawAvgRng and avgRng > 0
-            if candLo + avgRng > candHi
-                f_hLevel(bar_index, xEnd, candLo + avgRng, color.new(ink, 40), line.style_dotted, rngName + " üst hedef", lvP, lvT, lvC)
-            if candHi - avgRng < candLo
-                f_hLevel(bar_index, xEnd, candHi - avgRng, color.new(ink, 40), line.style_dotted, rngName + " alt hedef", lvP, lvT, lvC)
-        if showPrevLv and not na(pvPoc)
-            f_hLevel(candStart, xEnd, pvPoc, prevCol, line.style_solid, pName + " POC" + (virgin ? " (dokunulmadı)" : ""), lvP, lvT, lvC)
-            f_hLevel(candStart, xEnd, pvVah, color.new(prevCol, 25), line.style_dashed, pName + " VAH", lvP, lvT, lvC)
-            f_hLevel(candStart, xEnd, pvVal, color.new(prevCol, 25), line.style_dashed, pName + " VAL", lvP, lvT, lvC)
-            f_hLevel(candStart, xEnd, pvHi, color.new(prevCol, 50), line.style_dotted, pName + " yüksek", lvP, lvT, lvC)
-            f_hLevel(candStart, xEnd, pvLo, color.new(prevCol, 50), line.style_dotted, pName + " düşük", lvP, lvT, lvC)
-        if not na(pvVw)
-            f_hLevel(candStart, xEnd, pvVw, color.new(vwapCol, 30), line.style_dashed, pName + " VWAP", lvP, lvT, lvC)
-        int nL = array.size(lvP)
-        if nL > 0
-            array<int> ord = array.sort_indices(lvP, order.descending)
-            float gapL = math.max(nz(atr, 0.0) * 0.6, nz(visRng, 0.0) * 0.03)
-            string grpTxt = ""
-            float grpTop = na
-            float grpBot = na
-            color grpCol = color(na)
-            for j = 0 to nL - 1
-                int ix = array.get(ord, j)
-                float y = array.get(lvP, ix)
-                if grpTxt != "" and grpBot - y < gapL
-                    grpTxt := grpTxt + "\n" + array.get(lvT, ix)
-                    grpBot := y
-                else
-                    if grpTxt != ""
-                        array.push(drawLabels, label.new(xEnd, (grpTop + grpBot) / 2, grpTxt, style=label.style_label_left, color=color(na), textcolor=grpCol, size=size.small, textalign=text.align_left))
-                    grpTxt := array.get(lvT, ix)
-                    grpTop := y
-                    grpBot := y
-                    grpCol := array.get(lvC, ix)
-            array.push(drawLabels, label.new(xEnd, (grpTop + grpBot) / 2, grpTxt, style=label.style_label_left, color=color(na), textcolor=grpCol, size=size.small, textalign=text.align_left))
+        [hDevP, hDevLo, hDevHi] = f_drawHtfA()
+        f_drawHtfB(hDevP, hDevLo, hDevHi)
 
 plot(showHtf and showVwapH and not htfNew ? htfVwap : na, "Dönem VWAP", color=vwapCol, style=plot.style_linebr)
 
 // ── Isı çubuğu ──────────────────────────────────────────────────────────────
 // Üst satır: ısı işareti ve sağda birleşik yön • orta satır: ince renk çubuğu • alt satır: üst periyot mumu işareti
 var table heatBar = table.new(position.bottom_center, 52, 3)
-if barstate.islast and showHeatBar
+f_heatBarDraw() =>
     int val = int(math.round(norm * 50))
     bool hbHtf = heatHtf and showHtf and array.size(pOpen) > 0 and runHi > runLo
     float hOpB = array.size(pOpen) > 0 ? array.last(pOpen) : na
@@ -2128,6 +2145,9 @@ if barstate.islast and showHeatBar
         table.cell(heatBar, 51, 0, "  " + vTxt, text_color=vCol, text_size=size.small, text_halign=text.align_left)
     else
         table.cell(heatBar, 51, 0, "")
+    true
+if barstate.islast and showHeatBar
+    f_heatBarDraw()
 
 // ── Canlı mumda görülen seviye (yalnızca bilgi) ─────────────────────────────
 // Plan, tekrar boyamamak için SL/TP'yi mum kapanışında işler. Canlı mum seviyeye değdiyse
@@ -2183,119 +2203,134 @@ bool cvdDiv = not na(hOpX) and ((close > hOpX and cvdWeek < 0) or (close < hOpX 
 string fpTxt = (fpNShow > 0 ? "✓ Gerçek footprint (" + str.tostring(fpNShow) + " / " + str.tostring(fpAllShow) + " mum)" : fpUse ? "⚠ Footprint yok • tahmin" : "Tahmin (footprint kapalı)") + (showPrevLv and pvAllS > 0 ? " • önceki " + str.tostring(pvFpNS) + "/" + str.tostring(pvAllS) : "")
 string fpTip = "Bu dönem: gerçek footprint verisi kullanılan mum / dönemin mum sayısı. Önceki: dönem kapanışında sabitlenen önceki dönem profilinde footprint kullanılan mum / toplam. Footprint son " + str.tostring(fpDepth) + " mumda kullanılır; olmayan mumlarda hacim mum aralığına dağıtılır (alış payı mum içi veriden ya da CLV'den)."
 
+f_panelKlasik() =>
+    f_cell(1, "Makro", macroSide == 1 ? "▲ Yükseliş" : macroSide == -1 ? "▼ Düşüş" : "• Nötr", f_tone(macroSide), "")
+    bool allUp = voters > 0 and votesUp == voters
+    bool allDn = voters > 0 and votesDn == voters
+    string htfTxt = voters == 0 ? "— Üst periyot yok (filtre atlandı)" : allUp ? "▲ Oy birliği" : allDn ? "▼ Oy birliği" : "Karışık (" + f_arrow(h1) + f_arrow(h2) + f_arrow(h3) + ")"
+    f_cell(2, "Üst periyot", htfTxt, allUp ? longCol : allDn ? shortCol : panelText, "Kapanmış üst periyot mumlarının yönü (şu an): " + voteTxt + "\nDay trade modunda giriş kuralı çoğunluktur. Sinyal anındaki oylar sinyal simgesinin ipucunda yazar.")
+    string sigText = not chartOK ? "⚠ Standart mum seçin" : na(lastSignalBar) ? "—" : (lastSignalDir == 1 ? longSym + " LONG" : shortSym + " SHORT") + (lastStrong ? " +" : "") + "  ·  " + str.tostring(bar_index - lastSignalBar) + " mum"
+    f_cell(3, "Sinyal", sigText, not chartOK ? shortCol : lastCounter ? counterCol : f_tone(lastSignalDir), not chartOK ? "Heikin Ashi, Renko gibi mumlarda fiyatlar gerçek değildir; sinyal verilmez." : "")
+    f_cell(4, "Plan", planText, planSide != 0 ? f_tone(planSide) : panelText, sel == 0 ? "" : "Çıkış modeli: " + exitModel)
+    string sessTxt = not dayMode ? "Filtre yok (Swing)" : sessMode == "Kapalı" ? "Filtre kapalı" : sessOK ? "● Açık" : "○ Kapalı"
+    f_cell(5, "Seans", sessTxt, sessOK ? ink : panelText, "")
+    f_cell(6, "Delta", deltaTxt, not volOK ? shortCol : dClass == "C" or dClass == "D" ? panelText : ink, deltaTip)
+    if showStats
+        string resTxt = stTrades == 0 ? "—" : str.tostring(stTrades) + " işlem • TP1 %" + str.tostring(100.0 * stTp1 / stTrades, "0") + " • TP3 %" + str.tostring(100.0 * stTp3 / stTrades, "0")
+        f_cell(7, "Sonuçlar", resTxt, ink, "")
+        string rTxt = stTrades == 0 ? "—" : costOff ? f_sgn(stR) + " (ort. " + f_avgR(stR, stTrades) + ")" : "brüt " + f_sgn(stR) + " • net " + f_sgn(stNet) + " (ort. " + f_avgR(stNet, stTrades) + ")"
+        f_cell(8, "Toplam R", rTxt, stNet >= 0 ? longCol : shortCol, "Brüt: maliyetsiz. TP3 = +3R, stop = −1R, başabaş = 0R, süre dolumu / yön değişimi = kapanıştaki R (kısmi modellerde paylar ağırlıklı).\nNet: komisyon, spread / kayma ve taşıma maliyeti düşülmüş (gidiş-dönüş yaklaşık %" + str.tostring(costPct, "0.00") + ").\nGiriş: " + (entryNext ? "sinyalden sonraki mumun açılışı" : "sinyal mumunun kapanışı (v2.7)") + " • model: " + exitModel + ".\nAyrıntı: Ayarlar → 9 → Performans raporu tablosu.")
+    if showHtf and not na(hOpX)
+        float hChg = hOpX != 0 ? 100.0 * (close - hOpX) / hOpX : 0.0
+        string hTxt = (close >= hOpX ? "▲ " : "▼ ") + (hChg >= 0 ? "+" : "") + str.tostring(hChg, "0.0") + "%" + (showAvgRng and not na(rngPct) ? " • " + rngName + " %" + str.tostring(rngPct, "0") : "") + (htfLeft != "" ? " • " + tSym + htfLeft : "")
+        f_cell(9, htfTitle + " mum", hTxt, close >= hOpX ? longCol : shortCol, "Dönem açılışına göre değişim • kullanılan ortalama aralık yüzdesi • dönem kapanışına kalan süre")
+        string pN = htf == "D" ? "Dünün" : htf == "W" ? "Geçen haftanın" : "Geçen ayın"
+        string sTxt = na(pdH) ? "—" : runHi > pdH and close < pdH ? "⚠ " + pN + " yükseği süpürüldü, fiyat altında" : runLo < pdL and close > pdL ? "⚠ " + pN + " düşüğü süpürüldü, fiyat üstünde" : close > pdH ? "▲ " + pN + " yükseğinin üstünde" : close < pdL ? "▼ " + pN + " düşüğünün altında" : pN + " aralığının içinde"
+        f_cell(10, "Önceki dönem", sTxt, close > pdH ? longCol : close < pdL ? shortCol : ink, "Süpürme: fiyat önceki dönemin yükseğini / düşüğünü aşıp tekrar içeri döndü (likidite alımı). Yön teyidi değildir; tek başına işlem sinyali olarak kullanılmamalı.")
+        f_cell(11, "Profil verisi", fpTxt, fpNShow > 0 ? longCol : panelText, fpTip)
+    true
+f_panelPiyasa() =>
+    f_cell(1, "Rejim", regName + " • uzama " + (extAtr >= 0 ? "+" : "") + str.tostring(extAtr, "0.0") + " ATR" + (overExt ? " ⚠" : ""), regime == 1 ? f_tone(trend) : overExt ? counterCol : ink, "Yönden ayrı piyasa durumu: Güçlü trend • Yatay (düşük verimlilik) • Sıkışma (dar aralık / düşük oynaklık) • Genişleme (ATR ve hacim artışı) • Geçiş.\nUzama: fiyatın trend ortasına uzaklığı (ATR).")
+    f_cell(2, "Makro / üst periyot", f_arrow(macroSide) + " makro • " + (voters == 0 ? "üst periyot yok" : voteTxt), f_tone(macroSide), "")
+    f_cell(3, "Delta", deltaTxt + (getSub ? " • kapsam %" + str.tostring(100.0 * subCov, "0") : ""), not volOK ? shortCol : dClass == "C" or dClass == "D" ? panelText : ink, deltaTip + "\nKapsam: bu mumda gelen alt periyot mumu / beklenen.")
+    f_cell(4, "CVD gün / hafta", v == 0 ? "—" : f_vol(cvdDay) + " / " + f_vol(cvdWeek) + (cvdDiv ? " • ⚠ fiyatla uyumsuz" : ""), cvdWeek > 0 ? longCol : cvdWeek < 0 ? shortCol : ink, "Gün / hafta başından birikimli delta. Kaynak: footprint > mum içi veri > CLV.\nUyumsuz: fiyat haftalık açılışın üstünde ama haftalık CVD negatif (ya da tersi).")
+    f_cell(5, "RVOL / ATR yüzdelik", str.tostring(relV, "0.00") + "x • %" + str.tostring(nz(atrRank), "0"), relV >= 1.5 ? ink : panelText, "RVOL: hacim / " + (seasonal and secondsChart == 3600 ? "haftanın aynı saatinin ortalaması" : "son 20 mumun ortalaması") + ".\nATR yüzdelik: güncel ATR'nin son 200 mumdaki sırası.")
+    f_cell(6, "Dengesizlik yığını", fpVolBar > 0 ? "alış " + str.tostring(buyStack) + " • satış " + str.tostring(sellStack) + " satır" : "— (footprint yok)", buyStack >= 3 ? longCol : sellStack >= 3 ? shortCol : panelText, "Footprint: bu mumda art arda dengesizlik (imbalance) gösteren en uzun satır dizisi. 3 ve üstü güçlü tek yönlü akış sayılır.")
+    f_cell(7, "VWAP gün / hafta / ay", f_px(dayVW) + " / " + f_px(weekVW) + " / " + f_px(monthVW), ink, "")
+    f_cell(8, "Gün VWAP ±1σ", f_px(dayBandL) + " / " + f_px(dayBandH), close > dayBandH ? longCol : close < dayBandL ? shortCol : ink, "")
+    string pTxt = "—"
+    if profOK
+        [dpI, dLo, dHi] = f_va(profVol, vaPct)
+        float dPoc = profMn + profStep * (dpI + 0.5)
+        float dVah = profMn + profStep * (dHi + 1)
+        float dVal = profMn + profStep * dLo
+        pTxt := (na(pvPocS) ? "POC —" : dPoc >= pvPocS ? "POC ▲ öncekinin üstünde" : "POC ▼ öncekinin altında") + " • " + (close > dVah ? "fiyat VA üstünde" : close < dVal ? "fiyat VA altında" : "fiyat VA içinde") + " • VWAP " + (vwSlope >= 0 ? "▲" : "▼")
+    f_cell(9, "Profil / VWAP", pTxt, ink, "Bu dönemin POC'u önceki dönem POC'una göre nerede • fiyat bu dönemin değer alanına (VA) göre nerede • dönem VWAP'ının son 3 mumdaki eğimi.")
+    string sessTxt = not dayMode ? "Filtre yok (Swing)" : sessMode == "Kapalı" ? "Filtre kapalı" : sessOK ? "● Açık" : "○ Kapalı"
+    f_cell(10, "Seans", sessTxt, sessOK ? ink : panelText, "")
+    f_cell(11, "Hazırlık", prepTxt, prepCol, prepTip)
+    true
+f_panelIslem() =>
+    f_cell(1, "Son plan", planDir == 0 ? "—" : (planDir == 1 ? longSym + " LONG" : shortSym + " SHORT") + " • #" + str.tostring(planId) + " • " + (planSrc >= 0 ? array.get(srcNames, planSrc) : "—"), f_tone(planDir), "")
+    f_cell(2, "Skor / rejim", planDir == 0 ? "—" : str.tostring(planScore) + " • " + f_regName(planReg, planDir), ink, "Giriş anındaki skor ve rejim.")
+    f_cell(3, "Giriş / risk", planDir == 0 ? "—" : f_px(reference) + " • 1R = " + f_px(riskUnit) + (atr > 0 ? " (" + str.tostring(riskUnit / atr, "0.0") + " ATR)" : ""), ink, entryNext ? "Giriş, sinyalden sonraki mumun açılışıdır." : "Giriş, sinyal mumunun kapanışıdır.")
+    f_cell(4, "SL", f_px(stopPrice) + (trailOn ? " • takip" : beOn ? " • başabaş" : ""), slCol, "")
+    f_cell(5, "TP1 / TP2 / TP3", f_px(tp1) + " / " + f_px(tp2) + " / " + f_px(tp3), tpCol, "")
+    f_cell(6, "Kalan pay / ulaşılan", planSide != 0 ? "%" + str.tostring(100.0 * array.get(mRem, sel), "0") + " • TP" + str.tostring(reached) : "—", ink, "")
+    f_cell(7, "MAE / MFE", planDir == 0 ? "—" : str.tostring(planMae, "0.00") + "R / " + str.tostring(planMfe, "0.00") + "R", ink, "MAE: işlem sırasında en kötü ters hareket • MFE: en iyi lehte hareket (R cinsinden).")
+    f_cell(8, "Hedef alanı LONG / SHORT", (na(oppL) ? "açık" : str.tostring(oppL / unitL, "0.0") + "R") + " / " + (na(oppS) ? "açık" : str.tostring(oppS / unitS, "0.0") + "R"), ink, "Girişten sinyal yönündeki en yakın karşı seviyeye uzaklık (R): önceki dönem yüksek / düşük, POC / VAH / VAL, dönem açılışı, karşı order block.")
+    f_cell(9, "Plan", planText, planSide != 0 ? f_tone(planSide) : panelText, "")
+    f_cell(10, costOff ? "Model / son R" : "Model / son net", exitModel + " • " + (na(lastNetR) ? "—" : f_sgn(lastNetR)), ink, costOff ? "Son kapanan işlemin sonucu (maliyet kapalı)." : "Son kapanan işlemin net sonucu.")
+    f_cell(11, "Hazırlık", prepTxt, prepCol, prepTip)
+    true
+f_panelSeviye() =>
+    // Seviyeler
+    string dP = "—"
+    string dVA = "—"
+    string hl = "—"
+    if profOK
+        [dpI, dLo, dHi] = f_va(profVol, vaPct)
+        dP := f_px(profMn + profStep * (dpI + 0.5))
+        dVA := f_px(profMn + profStep * dLo) + " / " + f_px(profMn + profStep * (dHi + 1))
+        // İkincil yoğun (HVN) ve seyrek (LVN) kutu: komşularından büyük / küçük olanlar
+        float hvP = na
+        float lvP2 = na
+        float maxV = 0.0
+        float minV = na
+        int nbP = array.size(profVol)
+        for ix = 1 to math.max(1, nbP - 2)
+            if ix + 1 >= nbP
+                break
+            float q = array.get(profVol, ix)
+            float qb = array.get(profVol, ix - 1)
+            float qa = array.get(profVol, ix + 1)
+            if ix != dpI and q > maxV and q > qb and q > qa
+                hvP := profMn + profStep * (ix + 0.5)
+                maxV := q
+            if q > 0 and qb > 0 and qa > 0 and q < qb and q < qa and (na(minV) or q < minV)
+                lvP2 := profMn + profStep * (ix + 0.5)
+                minV := q
+        hl := f_px(hvP) + " / " + f_px(lvP2)
+    f_cell(1, "Bu dönem POC", dP, devCol, "")
+    f_cell(2, "Bu dönem VAL / VAH", dVA, devCol, "Değer alanı: TradingView kuralı (POC'tan iki satırlık adımlarla, hacmin %" + str.tostring(vaPct) + "'i).")
+    f_cell(3, "Önceki POC", f_px(pvPocS) + (virgin ? " • dokunulmadı" : ""), prevCol, "Dokunulmadı: bu dönemde fiyat önceki dönem POC'una henüz değmedi (çıplak POC).")
+    f_cell(4, "Önceki VAL / VAH", f_px(pvValS) + " / " + f_px(pvVahS), prevCol, "")
+    f_cell(5, "Önceki düşük / yüksek", f_px(pvLoS) + " / " + f_px(pvHiS), prevCol, "")
+    f_cell(6, "İkincil HVN / LVN", hl, ink, "HVN: POC dışındaki en yoğun yerel tepe kutu • LVN: en seyrek yerel çukur kutu (bu dönem).")
+    f_cell(7, "Dönem / önceki VWAP", f_px(htfVwap) + " / " + f_px(pvVwS), vwapCol, "")
+    f_cell(8, "Gün VWAP ±1σ", f_px(dayVW) + " (" + f_px(dayBandL) + " / " + f_px(dayBandH) + ")", ink, "")
+    f_cell(9, "FVG", (gapDir == 0 ? "—" : (gapDir == 1 ? "▲ " : "▼ ") + f_px(gapBot) + " – " + f_px(gapTop) + " • " + str.tostring(bar_index - gapBorn) + " mum • dolum %" + str.tostring(100.0 * gapFill, "0")) + " • aktif ▲" + str.tostring(fvAliveUp) + " ▼" + str.tostring(fvAliveDn), gapDir == 1 ? longCol : gapDir == -1 ? shortCol : panelText, "Açık son fiyat boşluğu (en az 0,15 ATR), yaşı ve dolum oranı (giriş kuralının kullandığı boşluk). Aktif: 3.4 takip listesindeki boşluklar (en çok " + str.tostring(fvgMax) + ").")
+    f_cell(10, "Profil verisi", fpTxt, fpNShow > 0 ? longCol : panelText, fpTip)
+    f_cell(11, "Kutu adımı", str.tostring(profStep, format.mintick) + (merged ? " • birleşik" : "") + (fullPeriod ? "" : " • kısmi dönem"), panelText, "Profil kutusu yüksekliği: dönem başındaki ATR(200) × 0,3. Fiyat 120 kutuyu aşarsa adım ikiye katlanır.")
+// 3.4 kayıt satırları (tüm görünümlerde): delta kaynakları, son aday, aday dizisi
+    true
+f_panelRec() =>
+    string profSrcTxt = fpNShow > 0 ? "footprint " + str.tostring(fpNShow) + "/" + str.tostring(fpAllShow) : v > 0 ? "dağıtım" : "veri yok"
+    f_cell(12, "Kaynak mum / 20 / profil", f_srcTr(srcBarC) + " / " + f_srcTr(src20C) + " / " + profSrcTxt + (not volOK ? (noDataBlock ? " • ⛔ veri yok: engel" : " • ⚠ veri yok: geç") : ""), not volOK ? shortCol : ink, "Tek mum deltası (balonlar, gün CVD'si) • son 20 mumun deltası (delta şartı ve skor) • bu dönemin profili (footprint kullanılan mum / dönem mumu). Kaynaklar aynı anda farklı olabilir: örn. footprint ve 5 dk tahmini.\nVeri yoksa politikası: " + noDataPol)
+    string rejTxt = na(lastRejT) ? "—" : f_arrow(lastRejDir) + " ✗" + lastRejWhy + " • " + str.format_time(lastRejT, "dd.MM HH:mm", syminfo.timezone)
+    f_cell(13, "Son aday", rejTxt, na(lastRejT) ? panelText : f_tone(lastRejDir), "Kurulum hazırken kontrollerden geçemeyen son mum ve eksik kontroller (kesin, mum kapanışında). Canlı mumun durumu 'Hazırlık' satırındadır.")
+    string seqTxt = candN == 0 ? (planDir != 0 and planCandN > 0 ? "son sinyalden önce " + str.tostring(planCandN) + " aday" : "—") : str.tostring(candN) + " aday • ilk " + str.format_time(candFirstT, "HH:mm", syminfo.timezone) + " • son " + str.format_time(lastRejT, "HH:mm", syminfo.timezone) + " • " + (lastRejSrc >= 0 ? array.get(srcNames, lastRejSrc) : "—")
+    f_cell(14, "Aday dizisi", seqTxt, panelText, "Açık kurulumun elenen aday sayısı, ilk ve son aday zamanı ve kurulum kaynağı. Sinyal gelince sayaç sıfırlanır.")
+    if viewMode == "Piyasa"
+        string ageTxt = na(trendAge) ? "—" : str.tostring(trendAge) + " mum" + (na(trendMed) ? "" : " / medyan " + str.tostring(trendMed, "0") + " (%" + str.tostring(100.0 * trendAge / math.max(1.0, trendMed), "0") + ")")
+        f_cell(15, "Trend yaşı • yön. oynaklık", ageTxt + " • " + (na(dirVol) ? "—" : f_sg2(dirVol)), ink, "Trend yaşı: bu fazın süresi / aynı yöndeki son " + str.tostring(ageN) + " tamamlanmış fazın medyanı.\nYönlü oynaklık: son " + str.tostring(dvLen) + " mumda işaretli getiri kareleri / getiri kareleri (+1 tamamı yukarı, −1 tamamı aşağı). Yalnız kayıt: girişi değiştirmez.")
+        string tagNow = (nz(ageWickUp, 999) <= SETUP ? " ▲fitil" : "") + (nz(ageWickDn, 999) <= SETUP ? " ▼fitil" : "") + (nz(ageRetUp, 999) <= SETUP ? " ▲test" : "") + (nz(ageRetDn, 999) <= SETUP ? " ▼test" : "") + (nz(ageDbl, 999) <= SETUP ? " çifte" : "")
+        f_cell(16, "Etiket • FVG", (tagNow == "" ? "—" : tagNow) + " • FVG ▲" + str.tostring(fvAliveUp) + " ▼" + str.tostring(fvAliveDn) + (fvLastWhy != "" ? " (son: " + fvLastWhy + ")" : ""), ink, "Son " + str.tostring(SETUP) + " mumdaki olay etiketleri ve aktif boşluk sayısı. Kırılan son seviye testi: " + (na(lastRetT) ? "—" : f_px(lastRetLvl) + " • " + str.format_time(lastRetT, "dd.MM HH:mm", syminfo.timezone)))
+    true
 if barstate.islast and dock != "Kapalı"
     string head = viewMode == "Klasik" ? "IMPERION X Pro" : "IMPERION X Pro • " + viewMode
     f_cell(0, head, phase == 1 ? "▲ YÜKSELİŞ" : phase == -1 ? "▼ DÜŞÜŞ" : "• YATAY", f_tone(phase), "")
     table.cell(panel, 0, 0, head, text_size=size.small, text_color=ink, text_halign=text.align_left)
     if viewMode == "Klasik"
-        f_cell(1, "Makro", macroSide == 1 ? "▲ Yükseliş" : macroSide == -1 ? "▼ Düşüş" : "• Nötr", f_tone(macroSide), "")
-        bool allUp = voters > 0 and votesUp == voters
-        bool allDn = voters > 0 and votesDn == voters
-        string htfTxt = voters == 0 ? "— Üst periyot yok (filtre atlandı)" : allUp ? "▲ Oy birliği" : allDn ? "▼ Oy birliği" : "Karışık (" + f_arrow(h1) + f_arrow(h2) + f_arrow(h3) + ")"
-        f_cell(2, "Üst periyot", htfTxt, allUp ? longCol : allDn ? shortCol : panelText, "Kapanmış üst periyot mumlarının yönü (şu an): " + voteTxt + "\nDay trade modunda giriş kuralı çoğunluktur. Sinyal anındaki oylar sinyal simgesinin ipucunda yazar.")
-        string sigText = not chartOK ? "⚠ Standart mum seçin" : na(lastSignalBar) ? "—" : (lastSignalDir == 1 ? longSym + " LONG" : shortSym + " SHORT") + (lastStrong ? " +" : "") + "  ·  " + str.tostring(bar_index - lastSignalBar) + " mum"
-        f_cell(3, "Sinyal", sigText, not chartOK ? shortCol : lastCounter ? counterCol : f_tone(lastSignalDir), not chartOK ? "Heikin Ashi, Renko gibi mumlarda fiyatlar gerçek değildir; sinyal verilmez." : "")
-        f_cell(4, "Plan", planText, planSide != 0 ? f_tone(planSide) : panelText, sel == 0 ? "" : "Çıkış modeli: " + exitModel)
-        string sessTxt = not dayMode ? "Filtre yok (Swing)" : sessMode == "Kapalı" ? "Filtre kapalı" : sessOK ? "● Açık" : "○ Kapalı"
-        f_cell(5, "Seans", sessTxt, sessOK ? ink : panelText, "")
-        f_cell(6, "Delta", deltaTxt, not volOK ? shortCol : dClass == "C" or dClass == "D" ? panelText : ink, deltaTip)
-        if showStats
-            string resTxt = stTrades == 0 ? "—" : str.tostring(stTrades) + " işlem • TP1 %" + str.tostring(100.0 * stTp1 / stTrades, "0") + " • TP3 %" + str.tostring(100.0 * stTp3 / stTrades, "0")
-            f_cell(7, "Sonuçlar", resTxt, ink, "")
-            string rTxt = stTrades == 0 ? "—" : costOff ? f_sgn(stR) + " (ort. " + f_avgR(stR, stTrades) + ")" : "brüt " + f_sgn(stR) + " • net " + f_sgn(stNet) + " (ort. " + f_avgR(stNet, stTrades) + ")"
-            f_cell(8, "Toplam R", rTxt, stNet >= 0 ? longCol : shortCol, "Brüt: maliyetsiz. TP3 = +3R, stop = −1R, başabaş = 0R, süre dolumu / yön değişimi = kapanıştaki R (kısmi modellerde paylar ağırlıklı).\nNet: komisyon, spread / kayma ve taşıma maliyeti düşülmüş (gidiş-dönüş yaklaşık %" + str.tostring(costPct, "0.00") + ").\nGiriş: " + (entryNext ? "sinyalden sonraki mumun açılışı" : "sinyal mumunun kapanışı (v2.7)") + " • model: " + exitModel + ".\nAyrıntı: Ayarlar → 9 → Performans raporu tablosu.")
-        if showHtf and not na(hOpX)
-            float hChg = hOpX != 0 ? 100.0 * (close - hOpX) / hOpX : 0.0
-            string hTxt = (close >= hOpX ? "▲ " : "▼ ") + (hChg >= 0 ? "+" : "") + str.tostring(hChg, "0.0") + "%" + (showAvgRng and not na(rngPct) ? " • " + rngName + " %" + str.tostring(rngPct, "0") : "") + (htfLeft != "" ? " • " + tSym + htfLeft : "")
-            f_cell(9, htfTitle + " mum", hTxt, close >= hOpX ? longCol : shortCol, "Dönem açılışına göre değişim • kullanılan ortalama aralık yüzdesi • dönem kapanışına kalan süre")
-            string pN = htf == "D" ? "Dünün" : htf == "W" ? "Geçen haftanın" : "Geçen ayın"
-            string sTxt = na(pdH) ? "—" : runHi > pdH and close < pdH ? "⚠ " + pN + " yükseği süpürüldü, fiyat altında" : runLo < pdL and close > pdL ? "⚠ " + pN + " düşüğü süpürüldü, fiyat üstünde" : close > pdH ? "▲ " + pN + " yükseğinin üstünde" : close < pdL ? "▼ " + pN + " düşüğünün altında" : pN + " aralığının içinde"
-            f_cell(10, "Önceki dönem", sTxt, close > pdH ? longCol : close < pdL ? shortCol : ink, "Süpürme: fiyat önceki dönemin yükseğini / düşüğünü aşıp tekrar içeri döndü (likidite alımı). Yön teyidi değildir; tek başına işlem sinyali olarak kullanılmamalı.")
-            f_cell(11, "Profil verisi", fpTxt, fpNShow > 0 ? longCol : panelText, fpTip)
+        f_panelKlasik()
     else if viewMode == "Piyasa"
-        f_cell(1, "Rejim", regName + " • uzama " + (extAtr >= 0 ? "+" : "") + str.tostring(extAtr, "0.0") + " ATR" + (overExt ? " ⚠" : ""), regime == 1 ? f_tone(trend) : overExt ? counterCol : ink, "Yönden ayrı piyasa durumu: Güçlü trend • Yatay (düşük verimlilik) • Sıkışma (dar aralık / düşük oynaklık) • Genişleme (ATR ve hacim artışı) • Geçiş.\nUzama: fiyatın trend ortasına uzaklığı (ATR).")
-        f_cell(2, "Makro / üst periyot", f_arrow(macroSide) + " makro • " + (voters == 0 ? "üst periyot yok" : voteTxt), f_tone(macroSide), "")
-        f_cell(3, "Delta", deltaTxt + (getSub ? " • kapsam %" + str.tostring(100.0 * subCov, "0") : ""), not volOK ? shortCol : dClass == "C" or dClass == "D" ? panelText : ink, deltaTip + "\nKapsam: bu mumda gelen alt periyot mumu / beklenen.")
-        f_cell(4, "CVD gün / hafta", v == 0 ? "—" : f_vol(cvdDay) + " / " + f_vol(cvdWeek) + (cvdDiv ? " • ⚠ fiyatla uyumsuz" : ""), cvdWeek > 0 ? longCol : cvdWeek < 0 ? shortCol : ink, "Gün / hafta başından birikimli delta. Kaynak: footprint > mum içi veri > CLV.\nUyumsuz: fiyat haftalık açılışın üstünde ama haftalık CVD negatif (ya da tersi).")
-        f_cell(5, "RVOL / ATR yüzdelik", str.tostring(relV, "0.00") + "x • %" + str.tostring(nz(atrRank), "0"), relV >= 1.5 ? ink : panelText, "RVOL: hacim / " + (seasonal and secondsChart == 3600 ? "haftanın aynı saatinin ortalaması" : "son 20 mumun ortalaması") + ".\nATR yüzdelik: güncel ATR'nin son 200 mumdaki sırası.")
-        f_cell(6, "Dengesizlik yığını", fpVolBar > 0 ? "alış " + str.tostring(buyStack) + " • satış " + str.tostring(sellStack) + " satır" : "— (footprint yok)", buyStack >= 3 ? longCol : sellStack >= 3 ? shortCol : panelText, "Footprint: bu mumda art arda dengesizlik (imbalance) gösteren en uzun satır dizisi. 3 ve üstü güçlü tek yönlü akış sayılır.")
-        f_cell(7, "VWAP gün / hafta / ay", f_px(dayVW) + " / " + f_px(weekVW) + " / " + f_px(monthVW), ink, "")
-        f_cell(8, "Gün VWAP ±1σ", f_px(dayBandL) + " / " + f_px(dayBandH), close > dayBandH ? longCol : close < dayBandL ? shortCol : ink, "")
-        string pTxt = "—"
-        if profOK
-            [dpI, dLo, dHi] = f_va(profVol, vaPct)
-            float dPoc = profMn + profStep * (dpI + 0.5)
-            float dVah = profMn + profStep * (dHi + 1)
-            float dVal = profMn + profStep * dLo
-            pTxt := (na(pvPocS) ? "POC —" : dPoc >= pvPocS ? "POC ▲ öncekinin üstünde" : "POC ▼ öncekinin altında") + " • " + (close > dVah ? "fiyat VA üstünde" : close < dVal ? "fiyat VA altında" : "fiyat VA içinde") + " • VWAP " + (vwSlope >= 0 ? "▲" : "▼")
-        f_cell(9, "Profil / VWAP", pTxt, ink, "Bu dönemin POC'u önceki dönem POC'una göre nerede • fiyat bu dönemin değer alanına (VA) göre nerede • dönem VWAP'ının son 3 mumdaki eğimi.")
-        string sessTxt = not dayMode ? "Filtre yok (Swing)" : sessMode == "Kapalı" ? "Filtre kapalı" : sessOK ? "● Açık" : "○ Kapalı"
-        f_cell(10, "Seans", sessTxt, sessOK ? ink : panelText, "")
-        f_cell(11, "Hazırlık", prepTxt, prepCol, prepTip)
+        f_panelPiyasa()
     else if viewMode == "İşlem"
-        f_cell(1, "Son plan", planDir == 0 ? "—" : (planDir == 1 ? longSym + " LONG" : shortSym + " SHORT") + " • #" + str.tostring(planId) + " • " + (planSrc >= 0 ? array.get(srcNames, planSrc) : "—"), f_tone(planDir), "")
-        f_cell(2, "Skor / rejim", planDir == 0 ? "—" : str.tostring(planScore) + " • " + f_regName(planReg, planDir), ink, "Giriş anındaki skor ve rejim.")
-        f_cell(3, "Giriş / risk", planDir == 0 ? "—" : f_px(reference) + " • 1R = " + f_px(riskUnit) + (atr > 0 ? " (" + str.tostring(riskUnit / atr, "0.0") + " ATR)" : ""), ink, entryNext ? "Giriş, sinyalden sonraki mumun açılışıdır." : "Giriş, sinyal mumunun kapanışıdır.")
-        f_cell(4, "SL", f_px(stopPrice) + (trailOn ? " • takip" : beOn ? " • başabaş" : ""), slCol, "")
-        f_cell(5, "TP1 / TP2 / TP3", f_px(tp1) + " / " + f_px(tp2) + " / " + f_px(tp3), tpCol, "")
-        f_cell(6, "Kalan pay / ulaşılan", planSide != 0 ? "%" + str.tostring(100.0 * array.get(mRem, sel), "0") + " • TP" + str.tostring(reached) : "—", ink, "")
-        f_cell(7, "MAE / MFE", planDir == 0 ? "—" : str.tostring(planMae, "0.00") + "R / " + str.tostring(planMfe, "0.00") + "R", ink, "MAE: işlem sırasında en kötü ters hareket • MFE: en iyi lehte hareket (R cinsinden).")
-        f_cell(8, "Hedef alanı LONG / SHORT", (na(oppL) ? "açık" : str.tostring(oppL / unitL, "0.0") + "R") + " / " + (na(oppS) ? "açık" : str.tostring(oppS / unitS, "0.0") + "R"), ink, "Girişten sinyal yönündeki en yakın karşı seviyeye uzaklık (R): önceki dönem yüksek / düşük, POC / VAH / VAL, dönem açılışı, karşı order block.")
-        f_cell(9, "Plan", planText, planSide != 0 ? f_tone(planSide) : panelText, "")
-        f_cell(10, costOff ? "Model / son R" : "Model / son net", exitModel + " • " + (na(lastNetR) ? "—" : f_sgn(lastNetR)), ink, costOff ? "Son kapanan işlemin sonucu (maliyet kapalı)." : "Son kapanan işlemin net sonucu.")
-        f_cell(11, "Hazırlık", prepTxt, prepCol, prepTip)
+        f_panelIslem()
     else
-        // Seviyeler
-        string dP = "—"
-        string dVA = "—"
-        string hl = "—"
-        if profOK
-            [dpI, dLo, dHi] = f_va(profVol, vaPct)
-            dP := f_px(profMn + profStep * (dpI + 0.5))
-            dVA := f_px(profMn + profStep * dLo) + " / " + f_px(profMn + profStep * (dHi + 1))
-            // İkincil yoğun (HVN) ve seyrek (LVN) kutu: komşularından büyük / küçük olanlar
-            float hvP = na
-            float lvP2 = na
-            float maxV = 0.0
-            float minV = na
-            int nbP = array.size(profVol)
-            for ix = 1 to math.max(1, nbP - 2)
-                if ix + 1 >= nbP
-                    break
-                float q = array.get(profVol, ix)
-                float qb = array.get(profVol, ix - 1)
-                float qa = array.get(profVol, ix + 1)
-                if ix != dpI and q > maxV and q > qb and q > qa
-                    hvP := profMn + profStep * (ix + 0.5)
-                    maxV := q
-                if q > 0 and qb > 0 and qa > 0 and q < qb and q < qa and (na(minV) or q < minV)
-                    lvP2 := profMn + profStep * (ix + 0.5)
-                    minV := q
-            hl := f_px(hvP) + " / " + f_px(lvP2)
-        f_cell(1, "Bu dönem POC", dP, devCol, "")
-        f_cell(2, "Bu dönem VAL / VAH", dVA, devCol, "Değer alanı: TradingView kuralı (POC'tan iki satırlık adımlarla, hacmin %" + str.tostring(vaPct) + "'i).")
-        f_cell(3, "Önceki POC", f_px(pvPocS) + (virgin ? " • dokunulmadı" : ""), prevCol, "Dokunulmadı: bu dönemde fiyat önceki dönem POC'una henüz değmedi (çıplak POC).")
-        f_cell(4, "Önceki VAL / VAH", f_px(pvValS) + " / " + f_px(pvVahS), prevCol, "")
-        f_cell(5, "Önceki düşük / yüksek", f_px(pvLoS) + " / " + f_px(pvHiS), prevCol, "")
-        f_cell(6, "İkincil HVN / LVN", hl, ink, "HVN: POC dışındaki en yoğun yerel tepe kutu • LVN: en seyrek yerel çukur kutu (bu dönem).")
-        f_cell(7, "Dönem / önceki VWAP", f_px(htfVwap) + " / " + f_px(pvVwS), vwapCol, "")
-        f_cell(8, "Gün VWAP ±1σ", f_px(dayVW) + " (" + f_px(dayBandL) + " / " + f_px(dayBandH) + ")", ink, "")
-        f_cell(9, "FVG", (gapDir == 0 ? "—" : (gapDir == 1 ? "▲ " : "▼ ") + f_px(gapBot) + " – " + f_px(gapTop) + " • " + str.tostring(bar_index - gapBorn) + " mum • dolum %" + str.tostring(100.0 * gapFill, "0")) + " • aktif ▲" + str.tostring(fvAliveUp) + " ▼" + str.tostring(fvAliveDn), gapDir == 1 ? longCol : gapDir == -1 ? shortCol : panelText, "Açık son fiyat boşluğu (en az 0,15 ATR), yaşı ve dolum oranı (giriş kuralının kullandığı boşluk). Aktif: 3.4 takip listesindeki boşluklar (en çok " + str.tostring(fvgMax) + ").")
-        f_cell(10, "Profil verisi", fpTxt, fpNShow > 0 ? longCol : panelText, fpTip)
-        f_cell(11, "Kutu adımı", str.tostring(profStep, format.mintick) + (merged ? " • birleşik" : "") + (fullPeriod ? "" : " • kısmi dönem"), panelText, "Profil kutusu yüksekliği: dönem başındaki ATR(200) × 0,3. Fiyat 120 kutuyu aşarsa adım ikiye katlanır.")
-    // 3.4 kayıt satırları (tüm görünümlerde): delta kaynakları, son aday, aday dizisi
+        f_panelSeviye()
     if showRec
-        string profSrcTxt = fpNShow > 0 ? "footprint " + str.tostring(fpNShow) + "/" + str.tostring(fpAllShow) : v > 0 ? "dağıtım" : "veri yok"
-        f_cell(12, "Kaynak mum / 20 / profil", f_srcTr(srcBarC) + " / " + f_srcTr(src20C) + " / " + profSrcTxt + (not volOK ? (noDataBlock ? " • ⛔ veri yok: engel" : " • ⚠ veri yok: geç") : ""), not volOK ? shortCol : ink, "Tek mum deltası (balonlar, gün CVD'si) • son 20 mumun deltası (delta şartı ve skor) • bu dönemin profili (footprint kullanılan mum / dönem mumu). Kaynaklar aynı anda farklı olabilir: örn. footprint ve 5 dk tahmini.\nVeri yoksa politikası: " + noDataPol)
-        string rejTxt = na(lastRejT) ? "—" : f_arrow(lastRejDir) + " ✗" + lastRejWhy + " • " + str.format_time(lastRejT, "dd.MM HH:mm", syminfo.timezone)
-        f_cell(13, "Son aday", rejTxt, na(lastRejT) ? panelText : f_tone(lastRejDir), "Kurulum hazırken kontrollerden geçemeyen son mum ve eksik kontroller (kesin, mum kapanışında). Canlı mumun durumu 'Hazırlık' satırındadır.")
-        string seqTxt = candN == 0 ? (planDir != 0 and planCandN > 0 ? "son sinyalden önce " + str.tostring(planCandN) + " aday" : "—") : str.tostring(candN) + " aday • ilk " + str.format_time(candFirstT, "HH:mm", syminfo.timezone) + " • son " + str.format_time(lastRejT, "HH:mm", syminfo.timezone) + " • " + (lastRejSrc >= 0 ? array.get(srcNames, lastRejSrc) : "—")
-        f_cell(14, "Aday dizisi", seqTxt, panelText, "Açık kurulumun elenen aday sayısı, ilk ve son aday zamanı ve kurulum kaynağı. Sinyal gelince sayaç sıfırlanır.")
-        if viewMode == "Piyasa"
-            string ageTxt = na(trendAge) ? "—" : str.tostring(trendAge) + " mum" + (na(trendMed) ? "" : " / medyan " + str.tostring(trendMed, "0") + " (%" + str.tostring(100.0 * trendAge / math.max(1.0, trendMed), "0") + ")")
-            f_cell(15, "Trend yaşı • yön. oynaklık", ageTxt + " • " + (na(dirVol) ? "—" : f_sg2(dirVol)), ink, "Trend yaşı: bu fazın süresi / aynı yöndeki son " + str.tostring(ageN) + " tamamlanmış fazın medyanı.\nYönlü oynaklık: son " + str.tostring(dvLen) + " mumda işaretli getiri kareleri / getiri kareleri (+1 tamamı yukarı, −1 tamamı aşağı). Yalnız kayıt: girişi değiştirmez.")
-            string tagNow = (nz(ageWickUp, 999) <= SETUP ? " ▲fitil" : "") + (nz(ageWickDn, 999) <= SETUP ? " ▼fitil" : "") + (nz(ageRetUp, 999) <= SETUP ? " ▲test" : "") + (nz(ageRetDn, 999) <= SETUP ? " ▼test" : "") + (nz(ageDbl, 999) <= SETUP ? " çifte" : "")
-            f_cell(16, "Etiket • FVG", (tagNow == "" ? "—" : tagNow) + " • FVG ▲" + str.tostring(fvAliveUp) + " ▼" + str.tostring(fvAliveDn) + (fvLastWhy != "" ? " (son: " + fvLastWhy + ")" : ""), ink, "Son " + str.tostring(SETUP) + " mumdaki olay etiketleri ve aktif boşluk sayısı. Kırılan son seviye testi: " + (na(lastRetT) ? "—" : f_px(lastRetLvl) + " • " + str.format_time(lastRetT, "dd.MM HH:mm", syminfo.timezone)))
+        f_panelRec()
 
 // ── Performans raporu (Pro) ─────────────────────────────────────────────────
 string perfPos = perfDock == "Alt sağ" ? position.bottom_right : perfDock == "Orta sol" ? position.middle_left : perfDock == "Orta sağ" ? position.middle_right : perfDock == "Üst sol" ? position.top_left : position.bottom_left
@@ -2315,13 +2350,7 @@ f_grp(float n, float sm) =>
     n > 0 ? str.tostring(n, "0") + " işlem • " + f_avgR(sm, n) : "—"
 f_rc(float sm) =>
     sm > 0 ? longCol : sm < 0 ? shortCol : panelText
-if barstate.islast and showPerf
-    bool pAll = perfPart == "Tümü"
-    bool pSum = pAll or perfPart == "Özet"
-    bool pMod = pAll or perfPart == "Modeller ve skor"
-    bool pSet = pAll or perfPart == "Kurulum ve rejim"
-    bool pTag = pAll or perfPart == "3.4 etiketleri"
-    string oosD = str.format_time(oosFrom, "dd.MM.yyyy")
+f_perfHead() =>
     int r = 0
     f_pr(r, "PERFORMANS RAPORU • " + exitModel, "giriş: " + (entryNext ? "sonraki açılış" : "sinyal kapanışı") + (labActive ? " • laboratuvar AÇIK" : "") + (costOff ? " • maliyet kapalı" : " • maliyet ≈%" + str.tostring(costPct, "0.00")), ink)
     r += 1
@@ -2329,82 +2358,103 @@ if barstate.islast and showPerf
     r += 1
     f_pr(r, "Brüt R / net R", f_sgn(stR) + " / " + f_sgn(stNet), f_rc(stNet))
     r += 1
-    if pSum
-        f_pr(r, "Ortalama net R / işlem", f_avgR(stNet, stTrades), f_rc(stNet))
+    r
+f_perfSum(int r0) =>
+    int r = r0
+    string oosD = str.format_time(oosFrom, "dd.MM.yyyy")
+    f_pr(r, "Ortalama net R / işlem", f_avgR(stNet, stTrades), f_rc(stNet))
+    r += 1
+    f_pr(r, "Kâr faktörü (net)", f_pf(stPos, stNeg), stPos >= stNeg ? longCol : shortCol)
+    r += 1
+    f_pr(r, "En büyük düşüş / kayıp serisi", (stDD > 0 ? "−" + str.tostring(stDD, "0.0") + "R" : "0R") + " • " + str.tostring(stLossMax) + " işlem", ink)
+    r += 1
+    f_pr(r, "Toplam maliyet", stTrades > 0 ? "−" + str.tostring(stCost, "0.0") + "R (ort. " + str.tostring(stCost / stTrades, "0.00") + "R)" : "—", ink)
+    r += 1
+    f_pr(r, "Ort. MAE / MFE", stTrades > 0 ? str.tostring(stMae / stTrades, "0.00") + "R / " + str.tostring(stMfe / stTrades, "0.00") + "R" : "—", ink)
+    r += 1
+    f_pr(r, "LONG", f_grp(stLn, stLR), f_rc(stLR))
+    r += 1
+    f_pr(r, "SHORT", f_grp(stSn, stSR), f_rc(stSR))
+    r += 1
+    f_pr(r, "Örneklem içi (< " + oosD + ")", f_grp(array.get(isoN, 0), array.get(isoR, 0)) + " • KF " + f_pf(array.get(isoP, 0), array.get(isoL, 0)), f_rc(array.get(isoR, 0)))
+    r += 1
+    f_pr(r, "Örneklem dışı (≥ " + oosD + ")", f_grp(array.get(isoN, 1), array.get(isoR, 1)) + " • KF " + f_pf(array.get(isoP, 1), array.get(isoL, 1)), f_rc(array.get(isoR, 1)))
+    r += 1
+    f_pr(r, "Elenen aday (mum)", "seans " + str.tostring(array.get(blk, 0)) + " • trend " + str.tostring(array.get(blk, 1)) + " • momentum " + str.tostring(array.get(blk, 2)), ink)
+    r += 1
+    f_pr(r, "", "delta " + str.tostring(array.get(blk, 3)) + " • üst periyot " + str.tostring(array.get(blk, 4)) + " • makro " + str.tostring(array.get(blk, 5)), ink)
+    r += 1
+    f_pr(r, "", "risk / hedef " + str.tostring(array.get(blk, 6)) + " • rejim " + str.tostring(array.get(blk, 7)) + " • skor " + str.tostring(array.get(blk, 8)) + " • veri / mum " + str.tostring(array.get(blk, 9)) + " • laboratuvar " + str.tostring(array.get(blk, 10)), ink)
+    r += 1
+    f_pr(r, "Belirsiz mum (SL ve TP aynı mumda)", str.tostring(stAmbig) + " • stop sayıldı • " + f_sgn(stAmbigR), ink)
+    r += 1
+    f_pr(r, "Veri yoksa geçen sinyal (" + noDataPol + ")", "delta " + str.tostring(stBypassD) + " • yığın " + str.tostring(stBypassS) + " • CVD " + str.tostring(stBypassC), stBypassD + stBypassS + stBypassC > 0 ? counterCol : ink)
+    r += 1
+    r
+f_perfMod(int r0) =>
+    int r = r0
+    f_pr(r, "ÇIKIŞ MODELLERİ (net, aynı girişler)", sel == 0 ? "" : "en doğru karşılaştırma: model A", ink)
+    r += 1
+    for m = 0 to NM - 1
+        f_pr(r, array.get(mNames, m) + (m == sel ? " ◀" : ""), f_grp(array.get(mN, m), array.get(mSum, m)) + " • KF " + f_pf(array.get(mPos, m), array.get(mNeg, m)), f_rc(array.get(mSum, m)))
         r += 1
-        f_pr(r, "Kâr faktörü (net)", f_pf(stPos, stNeg), stPos >= stNeg ? longCol : shortCol)
+    f_pr(r, "Yeni planla erken kapanan karşılaştırma", str.tostring(stForced) + " model kaydı", stForced > 0 ? counterCol : ink)
+    r += 1
+    f_pr(r, "SKOR GRUPLARI (net)", scoreModel, ink)
+    r += 1
+    for i = 0 to 5
+        f_pr(r, "Skor " + array.get(bkNames, i), f_grp(array.get(bkN, i), array.get(bkR, i)), f_rc(array.get(bkR, i)))
         r += 1
-        f_pr(r, "En büyük düşüş / kayıp serisi", (stDD > 0 ? "−" + str.tostring(stDD, "0.0") + "R" : "0R") + " • " + str.tostring(stLossMax) + " işlem", ink)
+    r
+f_perfSet(int r0) =>
+    int r = r0
+    f_pr(r, "KURULUM TÜRLERİ (net)", "", ink)
+    r += 1
+    for i = 0 to 8
+        f_pr(r, array.get(srcNames, i), f_grp(array.get(suN, i), array.get(suR, i)), f_rc(array.get(suR, i)))
         r += 1
-        f_pr(r, "Toplam maliyet", stTrades > 0 ? "−" + str.tostring(stCost, "0.0") + "R (ort. " + str.tostring(stCost / stTrades, "0.00") + "R)" : "—", ink)
+    f_pr(r, "REJİM (giriş anı, net)", "", ink)
+    r += 1
+    for i = 0 to 4
+        f_pr(r, array.get(rgNames, i), f_grp(array.get(rgN, i), array.get(rgR, i)), f_rc(array.get(rgR, i)))
         r += 1
-        f_pr(r, "Ort. MAE / MFE", stTrades > 0 ? str.tostring(stMae / stTrades, "0.00") + "R / " + str.tostring(stMfe / stTrades, "0.00") + "R" : "—", ink)
+    r
+f_perfTag(int r0) =>
+    int r = r0
+    f_pr(r, "OLAY ETİKETİ (giriş anı, net)", "son " + str.tostring(SETUP) + " mum", ink)
+    r += 1
+    for i = 0 to 3
+        f_pr(r, array.get(tgNames, i), f_grp(array.get(tgN, i), array.get(tgR, i)), f_rc(array.get(tgR, i)))
         r += 1
-        f_pr(r, "LONG", f_grp(stLn, stLR), f_rc(stLR))
+    f_pr(r, "Çifte olay (tepe ve dip aynı mumda)", f_grp(dbN, dbR), f_rc(dbR))
+    r += 1
+    f_pr(r, "TREND YAŞI (giriş anı, net)", "medyan: son " + str.tostring(ageN) + " faz", ink)
+    r += 1
+    for i = 0 to 3
+        f_pr(r, array.get(agNames, i), f_grp(array.get(agN, i), array.get(agR, i)), f_rc(array.get(agR, i)))
         r += 1
-        f_pr(r, "SHORT", f_grp(stSn, stSR), f_rc(stSR))
+    f_pr(r, "YÖNLÜ OYNAKLIK (giriş anı, net)", str.tostring(dvLen) + " mum • sinyal yönüne göre", ink)
+    r += 1
+    for i = 0 to 3
+        f_pr(r, array.get(dvNames, i), f_grp(array.get(dvN, i), array.get(dvR, i)), f_rc(array.get(dvR, i)))
         r += 1
-        f_pr(r, "Örneklem içi (< " + oosD + ")", f_grp(array.get(isoN, 0), array.get(isoR, 0)) + " • KF " + f_pf(array.get(isoP, 0), array.get(isoL, 0)), f_rc(array.get(isoR, 0)))
-        r += 1
-        f_pr(r, "Örneklem dışı (≥ " + oosD + ")", f_grp(array.get(isoN, 1), array.get(isoR, 1)) + " • KF " + f_pf(array.get(isoP, 1), array.get(isoL, 1)), f_rc(array.get(isoR, 1)))
-        r += 1
-        f_pr(r, "Elenen aday (mum)", "seans " + str.tostring(array.get(blk, 0)) + " • trend " + str.tostring(array.get(blk, 1)) + " • momentum " + str.tostring(array.get(blk, 2)), ink)
-        r += 1
-        f_pr(r, "", "delta " + str.tostring(array.get(blk, 3)) + " • üst periyot " + str.tostring(array.get(blk, 4)) + " • makro " + str.tostring(array.get(blk, 5)), ink)
-        r += 1
-        f_pr(r, "", "risk / hedef " + str.tostring(array.get(blk, 6)) + " • rejim " + str.tostring(array.get(blk, 7)) + " • skor " + str.tostring(array.get(blk, 8)) + " • veri / mum " + str.tostring(array.get(blk, 9)) + " • laboratuvar " + str.tostring(array.get(blk, 10)), ink)
-        r += 1
-        f_pr(r, "Belirsiz mum (SL ve TP aynı mumda)", str.tostring(stAmbig) + " • stop sayıldı • " + f_sgn(stAmbigR), ink)
-        r += 1
-        f_pr(r, "Veri yoksa geçen sinyal (" + noDataPol + ")", "delta " + str.tostring(stBypassD) + " • yığın " + str.tostring(stBypassS) + " • CVD " + str.tostring(stBypassC), stBypassD + stBypassS + stBypassC > 0 ? counterCol : ink)
-        r += 1
-    if pMod
-        f_pr(r, "ÇIKIŞ MODELLERİ (net, aynı girişler)", sel == 0 ? "" : "en doğru karşılaştırma: model A", ink)
-        r += 1
-        for m = 0 to NM - 1
-            f_pr(r, array.get(mNames, m) + (m == sel ? " ◀" : ""), f_grp(array.get(mN, m), array.get(mSum, m)) + " • KF " + f_pf(array.get(mPos, m), array.get(mNeg, m)), f_rc(array.get(mSum, m)))
-            r += 1
-        f_pr(r, "Yeni planla erken kapanan karşılaştırma", str.tostring(stForced) + " model kaydı", stForced > 0 ? counterCol : ink)
-        r += 1
-        f_pr(r, "SKOR GRUPLARI (net)", scoreModel, ink)
-        r += 1
-        for i = 0 to 5
-            f_pr(r, "Skor " + array.get(bkNames, i), f_grp(array.get(bkN, i), array.get(bkR, i)), f_rc(array.get(bkR, i)))
-            r += 1
-    if pSet
-        f_pr(r, "KURULUM TÜRLERİ (net)", "", ink)
-        r += 1
-        for i = 0 to 8
-            f_pr(r, array.get(srcNames, i), f_grp(array.get(suN, i), array.get(suR, i)), f_rc(array.get(suR, i)))
-            r += 1
-        f_pr(r, "REJİM (giriş anı, net)", "", ink)
-        r += 1
-        for i = 0 to 4
-            f_pr(r, array.get(rgNames, i), f_grp(array.get(rgN, i), array.get(rgR, i)), f_rc(array.get(rgR, i)))
-            r += 1
-    if pTag
-        f_pr(r, "OLAY ETİKETİ (giriş anı, net)", "son " + str.tostring(SETUP) + " mum", ink)
-        r += 1
-        for i = 0 to 3
-            f_pr(r, array.get(tgNames, i), f_grp(array.get(tgN, i), array.get(tgR, i)), f_rc(array.get(tgR, i)))
-            r += 1
-        f_pr(r, "Çifte olay (tepe ve dip aynı mumda)", f_grp(dbN, dbR), f_rc(dbR))
-        r += 1
-        f_pr(r, "TREND YAŞI (giriş anı, net)", "medyan: son " + str.tostring(ageN) + " faz", ink)
-        r += 1
-        for i = 0 to 3
-            f_pr(r, array.get(agNames, i), f_grp(array.get(agN, i), array.get(agR, i)), f_rc(array.get(agR, i)))
-            r += 1
-        f_pr(r, "YÖNLÜ OYNAKLIK (giriş anı, net)", str.tostring(dvLen) + " mum • sinyal yönüne göre", ink)
-        r += 1
-        for i = 0 to 3
-            f_pr(r, array.get(dvNames, i), f_grp(array.get(dvN, i), array.get(dvR, i)), f_rc(array.get(dvR, i)))
-            r += 1
-        f_pr(r, "FVG takip", "aktif ▲" + str.tostring(fvAliveUp) + " ▼" + str.tostring(fvAliveDn) + " • üzerine yazılan " + str.tostring(fvOverwrite) + " • aynı mumda tam dolum " + str.tostring(fvFullSame), ink)
-        r += 1
-        int fvRes = fvWin + fvLoss
-        f_pr(r, "FVG ilk temas", fvTouchN == 0 ? "—" : "ort. " + str.tostring(1.0 * fvTouchBars / fvTouchN, "0.0") + " mum sonra • 1R'den önce stop %" + (fvRes > 0 ? str.tostring(100.0 * fvLoss / fvRes, "0") : "—") + " (" + str.tostring(fvRes) + ")", ink)
-        r += 1
+    f_pr(r, "FVG takip", "aktif ▲" + str.tostring(fvAliveUp) + " ▼" + str.tostring(fvAliveDn) + " • üzerine yazılan " + str.tostring(fvOverwrite) + " • aynı mumda tam dolum " + str.tostring(fvFullSame), ink)
+    r += 1
+    int fvRes = fvWin + fvLoss
+    f_pr(r, "FVG ilk temas", fvTouchN == 0 ? "—" : "ort. " + str.tostring(1.0 * fvTouchBars / fvTouchN, "0.0") + " mum sonra • 1R'den önce stop %" + (fvRes > 0 ? str.tostring(100.0 * fvLoss / fvRes, "0") : "—") + " (" + str.tostring(fvRes) + ")", ink)
+    r += 1
+    r
+if barstate.islast and showPerf
+    bool pAll = perfPart == "Tümü"
+    int pr = f_perfHead()
+    if pAll or perfPart == "Özet"
+        pr := f_perfSum(pr)
+    if pAll or perfPart == "Modeller ve skor"
+        pr := f_perfMod(pr)
+    if pAll or perfPart == "Kurulum ve rejim"
+        pr := f_perfSet(pr)
+    if pAll or perfPart == "3.4 etiketleri"
+        pr := f_perfTag(pr)
 
 // ── Veri penceresi ve alarmlar ──────────────────────────────────────────────
 plot(phase, "Yön (+1 / -1)", display=display.data_window)
