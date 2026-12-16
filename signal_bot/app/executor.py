@@ -182,7 +182,13 @@ class Executor:
         """Göstergenin yeni stopunu cTrader fiyatına taşır; yalnızca stop lehe değişiyorsa döner."""
         if sig.sl is None:
             return None
-        cand = round_price(sig.sl + float(info.get("offset", 0.0)), int(info.get("digits", 2)))
+        # Fark, olaydaki plan girişine göre alınır: gösterge girişi sonraki açılışa taşır (entryNext),
+        # pozisyon ise gerçek dolum fiyatındadır. Böylece stop, dolum fiyatına göre aynı R'de kalır.
+        if sig.entry is not None and info.get("entry") is not None:
+            offset = float(info["entry"]) - sig.entry
+        else:
+            offset = float(info.get("offset", 0.0))
+        cand = round_price(sig.sl + offset, int(info.get("digits", 2)))
         cur = float(pos.stopLoss) if pos.HasField("stopLoss") else None
         d = int(info["direction"])
         if cur is not None and d * (cand - cur) <= 0:

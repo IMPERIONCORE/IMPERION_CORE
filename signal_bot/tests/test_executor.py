@@ -212,3 +212,21 @@ def test_live_requires_account_id(tmp_path):
         t._pick_account([A(1, 111, True)])
     t.s.account_id = 111
     assert t._pick_account([A(1, 111, True), A(2, 222, False)]).ctidTraderAccountId == 1
+
+
+def test_stop_follows_fill_when_plan_moves_to_next_open(env):
+    """Motor girişi sonraki açılışa taşır; stop taşıma gerçek dolum fiyatına göre yapılır."""
+    ex, store, tg, tr = env
+    tr.fill_price = 45480.0
+
+    async def go():
+        entry = _sig("entry")  # sinyal kapanışı 45500.5
+        entry.native, entry.symbol = True, "CTRADER:BITCOIN"
+        await ex.handle(entry)
+        # Gösterge planı sonraki açılışa (45470.5) taşıdı; TP1'de stop girişe (başabaş) çekildi
+        tp1 = _sig("tp1", sl=45470.5)
+        tp1.native, tp1.symbol, tp1.entry = True, "CTRADER:BITCOIN", 45470.5
+        await ex.handle(tp1)
+        assert tr.amends[-1][1] == pytest.approx(45480.0)  # dolum fiyatında başabaş
+
+    asyncio.run(go())
